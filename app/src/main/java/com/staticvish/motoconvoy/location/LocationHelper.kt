@@ -14,11 +14,12 @@ class LocationHelper(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     fun getLastKnownLocation(): Location? {
+        val fused = try { locationManager.getLastKnownLocation("fused") } catch (e: Exception) { null }
         val gps = try { locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER) } catch (e: Exception) { null }
         val net = try { locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) } catch (e: Exception) { null }
         val passive = try { locationManager.getLastKnownLocation(LocationManager.PASSIVE_PROVIDER) } catch (e: Exception) { null }
 
-        return listOfNotNull(gps, net, passive).maxByOrNull { it.time }
+        return listOfNotNull(fused, gps, net, passive).maxByOrNull { it.time }
     }
 
     @SuppressLint("MissingPermission")
@@ -42,7 +43,15 @@ class LocationHelper(private val context: Context) {
         }
 
         try {
-            if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+            if (locationManager.isProviderEnabled("fused")) {
+                locationManager.requestLocationUpdates(
+                    "fused",
+                    1000L,
+                    5f,
+                    listener,
+                    Looper.getMainLooper()
+                )
+            } else if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                 locationManager.requestLocationUpdates(
                     LocationManager.GPS_PROVIDER,
                     1000L,

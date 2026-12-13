@@ -47,6 +47,7 @@ fun TacticalOsmMapView(
 ) {
     val context = LocalContext.current
     var mapViewRef by remember { mutableStateOf<MapView?>(null) }
+    var hasCenteredOnRider by remember { mutableStateOf(false) }
     val currentOnMapTapped by rememberUpdatedState(onMapTapped)
     val currentIsPlanningMode by rememberUpdatedState(isPlanningMode)
 
@@ -70,10 +71,10 @@ fun TacticalOsmMapView(
                     )
                     overlayManager.tilesOverlay.setColorFilter(ColorMatrixColorFilter(darkMatrix))
 
-                    controller.setZoom(13.5)
-                    val initialCenter = snapshot.leadRider?.let { GeoPoint(it.latitude, it.longitude) }
-                        ?: snapshot.currentRoute?.let { GeoPoint(it.startLat, it.startLng) }
-                        ?: GeoPoint(0.0, 0.0)
+                    controller.setZoom(14.5)
+                    val initialCenter = snapshot.leadRider?.takeIf { it.latitude != 0.0 && it.longitude != 0.0 }?.let { GeoPoint(it.latitude, it.longitude) }
+                        ?: snapshot.currentRoute?.takeIf { it.startLat != 0.0 && it.startLng != 0.0 }?.let { GeoPoint(it.startLat, it.startLng) }
+                        ?: GeoPoint(3.1390, 101.6869) // Sensible default: Kuala Lumpur
                     controller.setCenter(initialCenter)
 
                     // Tap event receiver for Interactive Route Planning
@@ -95,6 +96,24 @@ fun TacticalOsmMapView(
             },
             update = { mapView ->
                 mapViewRef = mapView
+                val lead = snapshot.leadRider
+                if (lead != null && lead.latitude != 0.0 && lead.longitude != 0.0) {
+                    val riderPoint = GeoPoint(lead.latitude, lead.longitude)
+                    if (!hasCenteredOnRider) {
+                        mapView.controller.setZoom(15.0)
+                        mapView.controller.setCenter(riderPoint)
+                        hasCenteredOnRider = true
+                    } else if (lead.speedKmh > 5.0) {
+                        mapView.controller.animateTo(riderPoint)
+                    }
+                } else if (!hasCenteredOnRider && snapshot.currentRoute != null) {
+                    val route = snapshot.currentRoute
+                    if (route != null && route.startLat != 0.0 && route.startLng != 0.0) {
+                        mapView.controller.setZoom(14.0)
+                        mapView.controller.setCenter(GeoPoint(route.startLat, route.startLng))
+                        hasCenteredOnRider = true
+                    }
+                }
                 updateMapOverlays(context, mapView, snapshot, isPlanningMode, plannedPoints)
             },
             modifier = Modifier.fillMaxSize()
@@ -116,8 +135,10 @@ fun TacticalOsmMapView(
                     .background(androidx.compose.ui.graphics.Color(0xFF0F172A).copy(alpha = 0.85f))
                     .clickable {
                         onLocateMe()
-                        snapshot.leadRider?.let { rider ->
-                            mapViewRef?.controller?.animateTo(GeoPoint(rider.latitude, rider.longitude))
+                        val lead = snapshot.leadRider
+                        if (lead != null && lead.latitude != 0.0 && lead.longitude != 0.0) {
+                            mapViewRef?.controller?.setZoom(15.5)
+                            mapViewRef?.controller?.animateTo(GeoPoint(lead.latitude, lead.longitude))
                         }
                     },
                 contentAlignment = Alignment.Center
@@ -278,11 +299,7 @@ private fun updateMapOverlays(
         mapView.overlays.add(marker)
     }
 
-    // Follow the Road Lead smoothly if moving
-    if (snapshot.leadRider != null && snapshot.leadRider.speedKmh > 5.0) {
-        mapView.controller.animateTo(GeoPoint(snapshot.leadRider.latitude, snapshot.leadRider.longitude))
-    }
-
+    // Refresh Overlays Canvas
     mapView.invalidate()
 }
 

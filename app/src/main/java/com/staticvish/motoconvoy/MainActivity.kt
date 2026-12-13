@@ -14,7 +14,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Configuration.getInstance().userAgentValue = packageName
+        Configuration.getInstance().load(this, android.preference.PreferenceManager.getDefaultSharedPreferences(this))
+        Configuration.getInstance().userAgentValue = "MotoConvoy/1.0 ($packageName)"
         handleIntent(intent)
 
         setContent {
