@@ -56,10 +56,29 @@ class ConvoySimulator {
         step = 0
         if (isDemoActive) {
             _snapshot.value = createDemoSnapshot()
+        } else {
+            val currentUser = _snapshot.value.leadRider ?: _snapshot.value.riders.firstOrNull()
+            val updatedUser = currentUser?.copy(
+                latitude = route.startLat,
+                longitude = route.startLng,
+                bearingDegrees = route.initialHeading
+            ) ?: RiderTelemetry(
+                riderId = "vish",
+                riderName = "Vish",
+                bikeModel = "Tiger 900 Rally Pro",
+                role = ConvoyRole.LEAD,
+                latitude = route.startLat,
+                longitude = route.startLng,
+                speedKmh = 0.0,
+                bearingDegrees = route.initialHeading,
+                timestampMs = System.currentTimeMillis()
+            )
+            _snapshot.value = createCleanSnapshot(updatedUser)
         }
     }
 
-    fun updateRealUser(rider: RiderTelemetry) {
+    fun updateRealUser(rider: RiderTelemetry, route: RideRoutePreset? = null) {
+        route?.let { activeRoute = it }
         if (!isDemoActive) {
             _snapshot.value = createCleanSnapshot(rider)
         }

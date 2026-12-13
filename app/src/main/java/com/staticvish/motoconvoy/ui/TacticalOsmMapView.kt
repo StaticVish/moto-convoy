@@ -4,10 +4,20 @@ import android.content.Context
 import android.graphics.*
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.staticvish.motoconvoy.domain.model.ConvoyRole
 import com.staticvish.motoconvoy.domain.telemetry.RiderTelemetry
@@ -21,43 +31,94 @@ import org.osmdroid.views.overlay.Polyline
 @Composable
 fun TacticalOsmMapView(
     snapshot: ConvoySnapshot,
+    onLocateMe: () -> Unit = {},
+    onOpenRouteDialog: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var mapViewRef by remember { mutableStateOf<MapView?>(null) }
 
-    AndroidView(
-        factory = { ctx ->
-            MapView(ctx).apply {
-                setTileSource(TileSourceFactory.MAPNIK)
-                setMultiTouchControls(true)
-                isTilesScaledToDpi = true
-                zoomController.setVisibility(org.osmdroid.views.CustomZoomButtonsController.Visibility.NEVER)
+    Box(modifier = modifier.fillMaxSize()) {
+        AndroidView(
+            factory = { ctx ->
+                MapView(ctx).apply {
+                    setTileSource(TileSourceFactory.MAPNIK)
+                    setMultiTouchControls(true)
+                    isTilesScaledToDpi = true
+                    zoomController.setVisibility(org.osmdroid.views.CustomZoomButtonsController.Visibility.NEVER)
 
-                // High-contrast dark tactical filter for OLED dark mode
-                val darkMatrix = ColorMatrix(
-                    floatArrayOf(
-                        -0.80f, 0f, 0f, 0f, 240f,
-                        0f, -0.80f, 0f, 0f, 240f,
-                        0f, 0f, -0.80f, 0f, 240f,
-                        0f, 0f, 0f, 1f, 0f
+                    // High-contrast dark tactical filter for OLED dark mode
+                    val darkMatrix = ColorMatrix(
+                        floatArrayOf(
+                            -0.80f, 0f, 0f, 0f, 240f,
+                            0f, -0.80f, 0f, 0f, 240f,
+                            0f, 0f, -0.80f, 0f, 240f,
+                            0f, 0f, 0f, 1f, 0f
+                        )
                     )
-                )
-                overlayManager.tilesOverlay.setColorFilter(ColorMatrixColorFilter(darkMatrix))
+                    overlayManager.tilesOverlay.setColorFilter(ColorMatrixColorFilter(darkMatrix))
 
-                controller.setZoom(14.5)
-                val initialCenter = snapshot.leadRider?.let { GeoPoint(it.latitude, it.longitude) }
-                    ?: GeoPoint(3.35, 101.78)
-                controller.setCenter(initialCenter)
-                mapViewRef = this
+                    controller.setZoom(13.5)
+                    val initialCenter = snapshot.leadRider?.let { GeoPoint(it.latitude, it.longitude) }
+                        ?: GeoPoint(snapshot.currentRoute.startLat, snapshot.currentRoute.startLng)
+                    controller.setCenter(initialCenter)
+                    mapViewRef = this
+                }
+            },
+            update = { mapView ->
+                mapViewRef = mapView
+                updateMapOverlays(context, mapView, snapshot)
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Floating Quick Tactical Actions on the Map
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Locate Me Button (GPS)
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(androidx.compose.ui.graphics.Color(0xFF0F172A).copy(alpha = 0.85f))
+                    .clickable {
+                        onLocateMe()
+                        snapshot.leadRider?.let { rider ->
+                            mapViewRef?.controller?.animateTo(GeoPoint(rider.latitude, rider.longitude))
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.MyLocation,
+                    contentDescription = "Locate Me",
+                    tint = androidx.compose.ui.graphics.Color(0xFF38BDF8),
+                    modifier = Modifier.size(18.dp)
+                )
             }
-        },
-        update = { mapView ->
-            mapViewRef = mapView
-            updateMapOverlays(context, mapView, snapshot)
-        },
-        modifier = modifier.fillMaxSize()
-    )
+
+            // Route Picker Button
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(androidx.compose.ui.graphics.Color(0xFF0F172A).copy(alpha = 0.85f))
+                    .clickable { onOpenRouteDialog() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Map,
+                    contentDescription = "Set Route",
+                    tint = androidx.compose.ui.graphics.Color(0xFFF59E0B),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -71,24 +132,50 @@ private fun updateMapOverlays(
     mapView: MapView,
     snapshot: ConvoySnapshot
 ) {
-    // Retain only tiles overlay
     val overlaysToKeep = mapView.overlays.filter { it === mapView.overlayManager.tilesOverlay }
     mapView.overlays.clear()
     mapView.overlays.addAll(overlaysToKeep)
 
+    // 1. Draw Planned Route Polyline & Waypoints (if available)
+    val waypoints = snapshot.currentRoute.waypoints
+    if (waypoints.isNotEmpty()) {
+        val plannedRoutePolyline = Polyline(mapView).apply {
+            outlinePaint.color = Color.rgb(245, 158, 11) // Amber route line
+            outlinePaint.strokeWidth = 7f
+            outlinePaint.isAntiAlias = true
+            setPoints(waypoints.map { GeoPoint(it.latitude, it.longitude) })
+        }
+        mapView.overlays.add(plannedRoutePolyline)
+
+        // Add Meetup and Regroup pins
+        waypoints.forEach { wp ->
+            if (wp.isMeetup || wp.isRegroup) {
+                val wpMarker = Marker(mapView).apply {
+                    position = GeoPoint(wp.latitude, wp.longitude)
+                    title = wp.name
+                    icon = if (wp.isMeetup) createMeetupMarkerIcon(context) else createRegroupMarkerIcon(context)
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                }
+                mapView.overlays.add(wpMarker)
+            }
+        }
+    }
+
     if (snapshot.riders.isEmpty()) return
 
-    // 1. Draw Convoy Formation Polyline connecting Lead down to Sweep
-    val polyline = Polyline(mapView).apply {
-        outlinePaint.color = Color.CYAN
-        outlinePaint.strokeWidth = 6f
-        outlinePaint.isAntiAlias = true
-        val geoPoints = snapshot.riders.map { GeoPoint(it.latitude, it.longitude) }
-        setPoints(geoPoints)
+    // 2. Draw Convoy Formation Polyline (Cyan line connecting active riders)
+    if (snapshot.riders.size > 1) {
+        val polyline = Polyline(mapView).apply {
+            outlinePaint.color = Color.CYAN
+            outlinePaint.strokeWidth = 6f
+            outlinePaint.isAntiAlias = true
+            val geoPoints = snapshot.riders.map { GeoPoint(it.latitude, it.longitude) }
+            setPoints(geoPoints)
+        }
+        mapView.overlays.add(polyline)
     }
-    mapView.overlays.add(polyline)
 
-    // 2. Draw Rider Tactical Markers
+    // 3. Draw Rider Tactical Markers
     snapshot.riders.forEach { rider ->
         val marker = Marker(mapView).apply {
             position = GeoPoint(rider.latitude, rider.longitude)
@@ -107,6 +194,52 @@ private fun updateMapOverlays(
     }
 
     mapView.invalidate()
+}
+
+private fun createMeetupMarkerIcon(context: Context): Drawable {
+    val sizePx = 64
+    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val paint = Paint().apply { isAntiAlias = true }
+
+    // Green Meetup Flag / Circle
+    paint.color = Color.rgb(16, 185, 129) // Emerald
+    canvas.drawCircle(sizePx / 2f, sizePx * 0.4f, sizePx * 0.35f, paint)
+
+    paint.color = Color.BLACK
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = 4f
+    canvas.drawCircle(sizePx / 2f, sizePx * 0.4f, sizePx * 0.35f, paint)
+
+    // Inner dot
+    paint.style = Paint.Style.FILL
+    paint.color = Color.WHITE
+    canvas.drawCircle(sizePx / 2f, sizePx * 0.4f, sizePx * 0.12f, paint)
+
+    return BitmapDrawable(context.resources, bitmap)
+}
+
+private fun createRegroupMarkerIcon(context: Context): Drawable {
+    val sizePx = 64
+    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val paint = Paint().apply { isAntiAlias = true }
+
+    // Red/Orange Finish / Regroup Pin
+    paint.color = Color.rgb(239, 68, 68) // Coral Red
+    canvas.drawCircle(sizePx / 2f, sizePx * 0.4f, sizePx * 0.35f, paint)
+
+    paint.color = Color.BLACK
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = 4f
+    canvas.drawCircle(sizePx / 2f, sizePx * 0.4f, sizePx * 0.35f, paint)
+
+    // Inner dot
+    paint.style = Paint.Style.FILL
+    paint.color = Color.WHITE
+    canvas.drawCircle(sizePx / 2f, sizePx * 0.4f, sizePx * 0.12f, paint)
+
+    return BitmapDrawable(context.resources, bitmap)
 }
 
 private fun createTacticalMarkerIcon(context: Context, rider: RiderTelemetry): Drawable {
