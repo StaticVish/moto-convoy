@@ -18,10 +18,30 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:theme="@android:style/Theme.Material.NoActionBar">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!-- 1. Custom URI Scheme Deep Link: motoconvoy://join?code=KL-8924 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="motoconvoy" android:host="join" />
+            </intent-filter>
+
+            <!-- 2. Web Universal / App Link: https://staticvish.github.io/moto-convoy/join?code=KL-8924 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="staticvish.github.io"
+                    android:pathPrefix="/moto-convoy/join" />
             </intent-filter>
         </activity>
     </application>

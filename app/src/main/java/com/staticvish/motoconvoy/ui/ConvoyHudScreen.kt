@@ -1,5 +1,6 @@
 package com.staticvish.motoconvoy.ui
 
+import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -12,6 +13,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -20,11 +23,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.staticvish.motoconvoy.domain.model.ConvoyRole
+import com.staticvish.motoconvoy.domain.session.RideSession
 import com.staticvish.motoconvoy.domain.telemetry.ConvoySpreadStatus
 import com.staticvish.motoconvoy.domain.telemetry.RiderTelemetry
 import com.staticvish.motoconvoy.domain.telemetry.SpatialCalculator
@@ -42,17 +47,37 @@ enum class DisplayMode {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ConvoyHudScreen(
+    initialJoinCode: String? = null,
     simulator: ConvoySimulator = remember { ConvoySimulator() }
 ) {
+    val context = LocalContext.current
     val snapshot by simulator.snapshot.collectAsState()
     var isSimulating by remember { mutableStateOf(true) }
     var displayMode by remember { mutableStateOf(DisplayMode.MAP) }
-    var showJoinDialog by remember { mutableStateOf(false) }
+    var showSessionDialog by remember { mutableStateOf(false) }
 
-    // User profile state
+    // Active Session & User Profile State
+    var sessionName by remember { mutableStateOf("Karak Sunday Twisties") }
+    var sessionCode by remember { mutableStateOf("KL-8924") }
     var myName by remember { mutableStateOf("Vish") }
     var myBike by remember { mutableStateOf("Tiger 900 Rally Pro") }
-    var sessionCode by remember { mutableStateOf("MOTO-KL89") }
+    var myRole by remember { mutableStateOf(ConvoyRole.LEAD) }
+
+    // Handle deep linked code
+    LaunchedEffect(initialJoinCode) {
+        if (!initialJoinCode.isNullOrBlank()) {
+            sessionCode = initialJoinCode.uppercase()
+            showSessionDialog = true
+        }
+    }
+
+    val activeSession = remember(sessionCode, sessionName) {
+        RideSession(
+            sessionCode = sessionCode,
+            sessionName = sessionName,
+            hostRiderId = "vish"
+        )
+    }
 
     // Simulation loop
     LaunchedEffect(isSimulating) {
@@ -75,22 +100,23 @@ fun ConvoyHudScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f).clickable { showSessionDialog = true }) {
                 Text(
                     text = "MOTO CONVOY RADAR v1.0",
                     color = Color(0xFF38BDF8),
-                    fontSize = 18.sp,
+                    fontSize = 17.sp,
                     fontWeight = FontWeight.Black,
                     letterSpacing = 1.sp
                 )
                 Text(
-                    text = "Session: $sessionCode • Karak Loop",
+                    text = "$sessionCode • $sessionName",
                     color = Color(0xFF94A3B8),
-                    fontSize = 12.sp
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
                 )
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 // View Mode Switcher: MAP vs RADAR
                 Surface(
                     color = if (displayMode == DisplayMode.MAP) Color(0xFF0284C7) else Color(0xFF1E293B),
@@ -123,7 +149,7 @@ fun ConvoyHudScreen(
                 Surface(
                     color = if (isSimulating) Color(0xFF065F46) else Color(0xFF374151),
                     shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.clickable { showJoinDialog = true }
+                    modifier = Modifier.clickable { showSessionDialog = true }
                 ) {
                     Text(
                         text = if (isSimulating) "● LIVE" else "■ PAUSE",
@@ -177,7 +203,7 @@ fun ConvoyHudScreen(
 
             Button(
                 onClick = { simulator.toggleStretchedPack() },
-                modifier = Modifier.weight(1.3f).height(46.dp),
+                modifier = Modifier.weight(1.2f).height(46.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = if (snapshot.spreadStatus == ConvoySpreadStatus.STRETCHED) Color(0xFFB45309) else Color(0xFF1E293B)
                 ),
@@ -197,25 +223,56 @@ fun ConvoyHudScreen(
                 Text("Test SOS", fontSize = 12.sp, color = Color.White)
             }
 
+            // Share Invite Link button with native Android Share Intent
             Button(
-                onClick = { showJoinDialog = true },
-                modifier = Modifier.weight(0.9f).height(46.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
+                onClick = {
+                    val sendIntent = Intent().apply {
+                        action = Intent.ACTION_SEND
+                        putExtra(Intent.EXTRA_SUBJECT, "Join Convoy $sessionName")
+                        putExtra(Intent.EXTRA_TEXT, activeSession.generateInviteMessage())
+                        type = "text/plain"
+                    }
+                    val shareChooser = Intent.createChooser(sendIntent, "Share Ride Invite")
+                    context.startActivity(shareChooser)
+                },
+                modifier = Modifier.weight(1.1f).height(46.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)),
                 shape = RoundedCornerShape(8.dp)
             ) {
-                Text("Role", fontSize = 12.sp, color = Color.White)
+                Icon(
+                    imageVector = Icons.Default.Share,
+                    contentDescription = "Share",
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Share", fontSize = 12.sp, color = Color.White)
             }
         }
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        Text(
-            text = "ACTIVE CONVOY ROSTER (${snapshot.riders.size})",
-            color = Color(0xFF94A3B8),
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.sp
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "ACTIVE CONVOY ROSTER (${snapshot.riders.size})",
+                color = Color(0xFF94A3B8),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.sp
+            )
+
+            Text(
+                text = "Group: $sessionCode",
+                color = Color(0xFF38BDF8),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.clickable { showSessionDialog = true }
+            )
+        }
 
         Spacer(modifier = Modifier.height(6.dp))
 
@@ -230,19 +287,119 @@ fun ConvoyHudScreen(
         }
     }
 
-    // Role / Session Configuration Dialog
-    if (showJoinDialog) {
-        AlertDialog(
-            onDismissRequest = { showJoinDialog = false },
-            title = {
-                Text("Convoy Role & Session", color = Color(0xFF38BDF8), fontWeight = FontWeight.Bold)
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    // Comprehensive Multi-Ride Group & Session Manager Dialog
+    if (showSessionDialog) {
+        SessionManagerDialog(
+            currentSessionName = sessionName,
+            currentSessionCode = sessionCode,
+            currentRiderName = myName,
+            currentBikeModel = myBike,
+            currentRole = myRole,
+            onDismiss = { showSessionDialog = false },
+            onSessionUpdated = { newName, newCode, rider, bike, role ->
+                sessionName = newName
+                sessionCode = newCode
+                myName = rider
+                myBike = bike
+                myRole = role
+                showSessionDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+fun SessionManagerDialog(
+    currentSessionName: String,
+    currentSessionCode: String,
+    currentRiderName: String,
+    currentBikeModel: String,
+    currentRole: ConvoyRole,
+    onDismiss: () -> Unit,
+    onSessionUpdated: (sessionName: String, sessionCode: String, riderName: String, bikeModel: String, role: ConvoyRole) -> Unit
+) {
+    var selectedTab by remember { mutableIntStateOf(0) }
+
+    // Create Tab State
+    var createName by remember { mutableStateOf(currentSessionName) }
+    var createCode by remember { mutableStateOf(RideSession.generateSessionCode("KL")) }
+    var createRider by remember { mutableStateOf(currentRiderName) }
+    var createBike by remember { mutableStateOf(currentBikeModel) }
+    var createRole by remember { mutableStateOf(ConvoyRole.LEAD) }
+
+    // Join Tab State
+    var joinCode by remember { mutableStateOf(currentSessionCode) }
+    var joinRider by remember { mutableStateOf(currentRiderName) }
+    var joinBike by remember { mutableStateOf(currentBikeModel) }
+    var joinRole by remember { mutableStateOf(ConvoyRole.PACK) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Text(
+                    text = "Convoy Ride Groups",
+                    color = Color(0xFF38BDF8),
+                    fontWeight = FontWeight.Black,
+                    fontSize = 18.sp
+                )
+                TabRow(
+                    selectedTabIndex = selectedTab,
+                    containerColor = Color.Transparent,
+                    contentColor = Color(0xFF38BDF8),
+                    modifier = Modifier.padding(top = 8.dp)
+                ) {
+                    Tab(
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        text = { Text("CREATE RIDE", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                    )
+                    Tab(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        text = { Text("JOIN GROUP", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                    )
+                }
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (selectedTab == 0) {
+                    // Create New Session
                     OutlinedTextField(
-                        value = myName,
-                        onValueChange = { myName = it },
-                        label = { Text("Rider Name") },
+                        value = createName,
+                        onValueChange = { createName = it },
+                        label = { Text("Ride Name (e.g. Genting Morning)") },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White
+                        ),
+                        singleLine = true
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Code: $createCode",
+                            color = Color(0xFF34D399),
+                            fontWeight = FontWeight.Black,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 16.sp
+                        )
+                        Button(
+                            onClick = { createCode = RideSession.generateSessionCode("KL") },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF334155)),
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text("🎲 New Code", fontSize = 11.sp, color = Color.White)
+                        }
+                    }
+                    OutlinedTextField(
+                        value = createRider,
+                        onValueChange = { createRider = it },
+                        label = { Text("Your Name") },
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = Color.White,
                             unfocusedTextColor = Color.White
@@ -250,8 +407,8 @@ fun ConvoyHudScreen(
                         singleLine = true
                     )
                     OutlinedTextField(
-                        value = myBike,
-                        onValueChange = { myBike = it },
+                        value = createBike,
+                        onValueChange = { createBike = it },
                         label = { Text("Bike Model") },
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = Color.White,
@@ -259,31 +416,96 @@ fun ConvoyHudScreen(
                         ),
                         singleLine = true
                     )
+                    Text(
+                        text = "Claim Role: Road Lead (Host)",
+                        color = Color(0xFFF59E0B),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp
+                    )
+                } else {
+                    // Join Existing Session
                     OutlinedTextField(
-                        value = sessionCode,
-                        onValueChange = { sessionCode = it.uppercase() },
-                        label = { Text("Ride Session Code") },
+                        value = joinCode,
+                        onValueChange = { joinCode = it.uppercase() },
+                        label = { Text("Ride Code (e.g. KL-8924)") },
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = Color.White,
                             unfocusedTextColor = Color.White
                         ),
                         singleLine = true
                     )
+                    OutlinedTextField(
+                        value = joinRider,
+                        onValueChange = { joinRider = it },
+                        label = { Text("Your Name") },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White
+                        ),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = joinBike,
+                        onValueChange = { joinBike = it },
+                        label = { Text("Bike Model") },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White
+                        ),
+                        singleLine = true
+                    )
+
+                    // Role Selection Chips
+                    Text(
+                        text = "Select Your Role:",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(ConvoyRole.SWEEP, ConvoyRole.LEFT_FLANK, ConvoyRole.PACK).forEach { role ->
+                            Surface(
+                                color = if (joinRole == role) Color(0xFF0284C7) else Color(0xFF1E293B),
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier.clickable { joinRole = role }
+                            ) {
+                                Text(
+                                    text = role.name,
+                                    fontSize = 10.sp,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
                 }
-            },
-            confirmButton = {
-                Button(onClick = { showJoinDialog = false }) {
-                    Text("Save & Join")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showJoinDialog = false }) {
-                    Text("Cancel", color = Color.Gray)
-                }
-            },
-            containerColor = Color(0xFF1E293B)
-        )
-    }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (selectedTab == 0) {
+                        onSessionUpdated(createName, createCode, createRider, createBike, createRole)
+                    } else {
+                        onSessionUpdated("Group $joinCode", joinCode, joinRider, joinBike, joinRole)
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7))
+            ) {
+                Text(if (selectedTab == 0) "Create & Start" else "Join Convoy", color = Color.White)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = Color.Gray)
+            }
+        },
+        containerColor = Color(0xFF1E293B)
+    )
 }
 
 @Composable
