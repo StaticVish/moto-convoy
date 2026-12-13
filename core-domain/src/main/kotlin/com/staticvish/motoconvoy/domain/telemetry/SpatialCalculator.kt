@@ -58,6 +58,20 @@ object SpatialCalculator {
     }
 
     /**
+     * Calculates total cumulative path distance in meters along a list of (lat, lng) points.
+     */
+    fun calculatePolylineDistanceMeters(points: List<Pair<Double, Double>>): Double {
+        if (points.size < 2) return 0.0
+        var total = 0.0
+        for (i in 0 until points.size - 1) {
+            val curr = points[i]
+            val next = points[i + 1]
+            total += haversineDistanceMeters(curr.first, curr.second, next.first, next.second)
+        }
+        return total
+    }
+
+    /**
      * Determines if telemetry is stale based on a threshold (default 15 seconds).
      */
     fun isStale(packetTimestampMs: Long, currentTimestampMs: Long, thresholdMs: Long = 15_000L): Boolean {

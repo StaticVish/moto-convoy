@@ -1,5 +1,11 @@
 package com.staticvish.motoconvoy.domain.route
 
+enum class PlanningPinType {
+    START,
+    WAYPOINT,
+    FINISH
+}
+
 data class RouteWaypoint(
     val name: String,
     val latitude: Double,

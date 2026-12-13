@@ -4,6 +4,7 @@ import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,7 +32,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.staticvish.motoconvoy.domain.model.ConvoyRole
+import com.staticvish.motoconvoy.domain.route.PlanningPinType
 import com.staticvish.motoconvoy.domain.route.RideRoute
+import com.staticvish.motoconvoy.domain.route.RouteWaypoint
 import com.staticvish.motoconvoy.domain.session.RideSession
 import com.staticvish.motoconvoy.domain.telemetry.ConvoySpreadStatus
 import com.staticvish.motoconvoy.domain.telemetry.RiderTelemetry
@@ -87,6 +90,12 @@ fun ConvoyHudScreen(
     var selectedRoute by remember { mutableStateOf<RideRoute?>(null) }
     var currentDeviceLat by remember { mutableDoubleStateOf(0.0) }
     var currentDeviceLng by remember { mutableDoubleStateOf(0.0) }
+
+    // Option A: Interactive Tap-on-Map Route Planning State
+    var isPlanningMode by remember { mutableStateOf(false) }
+    var activePinType by remember { mutableStateOf(PlanningPinType.START) }
+    var plannedPoints by remember { mutableStateOf<List<RouteWaypoint>>(emptyList()) }
+    var showSaveRouteDialog by remember { mutableStateOf(false) }
 
     // Helper to sync device GPS location
     fun updateWithGpsFix(lat: Double, lng: Double, speed: Float = 0f, bearing: Float = 0f, time: Long = System.currentTimeMillis()) {
@@ -299,8 +308,49 @@ fun ConvoyHudScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Top Tactical HUD Bar
-        TacticalHudBar(snapshot = snapshot, isDemoMode = isDemoMode)
+        // Top Tactical HUD Bar OR Interactive Route Planning Bar
+        if (isPlanningMode) {
+            RoutePlanningBar(
+                activePinType = activePinType,
+                onPinTypeSelected = { activePinType = it },
+                pointsCount = plannedPoints.size,
+                totalDistanceMeters = SpatialCalculator.calculatePolylineDistanceMeters(
+                    plannedPoints.map { Pair(it.latitude, it.longitude) }
+                ),
+                onUseCurrentGps = {
+                    locationHelper.requestSingleUpdate { loc ->
+                        val startWp = RouteWaypoint(
+                            name = "Start (${String.format(Locale.US, "%.3f, %.3f", loc.latitude, loc.longitude)})",
+                            latitude = loc.latitude,
+                            longitude = loc.longitude,
+                            isMeetup = true
+                        )
+                        plannedPoints = if (plannedPoints.isNotEmpty() && plannedPoints[0].isMeetup) {
+                            listOf(startWp) + plannedPoints.drop(1)
+                        } else {
+                            listOf(startWp) + plannedPoints
+                        }
+                        activePinType = PlanningPinType.WAYPOINT
+                    }
+                },
+                onUndo = {
+                    if (plannedPoints.isNotEmpty()) {
+                        plannedPoints = plannedPoints.dropLast(1)
+                    }
+                },
+                onSave = {
+                    if (plannedPoints.size >= 2) {
+                        showSaveRouteDialog = true
+                    }
+                },
+                onCancel = {
+                    isPlanningMode = false
+                    plannedPoints = emptyList()
+                }
+            )
+        } else {
+            TacticalHudBar(snapshot = snapshot, isDemoMode = isDemoMode)
+        }
 
         Spacer(modifier = Modifier.height(10.dp))
 
@@ -316,12 +366,70 @@ fun ConvoyHudScreen(
             if (displayMode == DisplayMode.MAP) {
                 TacticalOsmMapView(
                     snapshot = snapshot,
+                    isPlanningMode = isPlanningMode,
+                    plannedPoints = plannedPoints,
+                    onMapTapped = { p ->
+                        if (isPlanningMode) {
+                            val lat = p.latitude
+                            val lng = p.longitude
+                            when (activePinType) {
+                                PlanningPinType.START -> {
+                                    val startWp = RouteWaypoint(
+                                        name = "Start (${String.format(Locale.US, "%.3f, %.3f", lat, lng)})",
+                                        latitude = lat,
+                                        longitude = lng,
+                                        isMeetup = true
+                                    )
+                                    plannedPoints = if (plannedPoints.isNotEmpty() && plannedPoints[0].isMeetup) {
+                                        listOf(startWp) + plannedPoints.drop(1)
+                                    } else {
+                                        listOf(startWp) + plannedPoints
+                                    }
+                                    activePinType = PlanningPinType.WAYPOINT
+                                }
+                                PlanningPinType.WAYPOINT -> {
+                                    val idx = plannedPoints.count { !it.isMeetup && !it.isRegroup } + 1
+                                    val wp = RouteWaypoint(
+                                        name = "Waypoint $idx",
+                                        latitude = lat,
+                                        longitude = lng
+                                    )
+                                    plannedPoints = if (plannedPoints.isNotEmpty() && plannedPoints.last().isRegroup) {
+                                        plannedPoints.dropLast(1) + wp + plannedPoints.last()
+                                    } else {
+                                        plannedPoints + wp
+                                    }
+                                }
+                                PlanningPinType.FINISH -> {
+                                    val finishWp = RouteWaypoint(
+                                        name = "Finish (${String.format(Locale.US, "%.3f, %.3f", lat, lng)})",
+                                        latitude = lat,
+                                        longitude = lng,
+                                        isRegroup = true
+                                    )
+                                    plannedPoints = if (plannedPoints.isNotEmpty() && plannedPoints.last().isRegroup) {
+                                        plannedPoints.dropLast(1) + finishWp
+                                    } else {
+                                        plannedPoints + finishWp
+                                    }
+                                }
+                            }
+                        }
+                    },
                     onLocateMe = {
                         locationHelper.requestSingleUpdate { loc ->
                             updateWithGpsFix(loc.latitude, loc.longitude, loc.speed, loc.bearing, loc.time)
                         }
                     },
-                    onOpenRouteDialog = { showRouteDialog = true }
+                    onOpenRouteDialog = { showRouteDialog = true },
+                    onTogglePlanningMode = {
+                        isPlanningMode = !isPlanningMode
+                        if (isPlanningMode) {
+                            displayMode = DisplayMode.MAP
+                            plannedPoints = emptyList()
+                            activePinType = PlanningPinType.START
+                        }
+                    }
                 )
             } else {
                 TacticalRadarCanvas(snapshot = snapshot)
@@ -331,7 +439,85 @@ fun ConvoyHudScreen(
         Spacer(modifier = Modifier.height(10.dp))
 
         // Action Buttons Row: Context-sensitive
-        if (!isDemoMode) {
+        if (isPlanningMode) {
+            // Interactive Planning Bottom Controls
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Button(
+                    onClick = {
+                        locationHelper.requestSingleUpdate { loc ->
+                            val startWp = RouteWaypoint(
+                                name = "Start (${String.format(Locale.US, "%.3f, %.3f", loc.latitude, loc.longitude)})",
+                                latitude = loc.latitude,
+                                longitude = loc.longitude,
+                                isMeetup = true
+                            )
+                            plannedPoints = if (plannedPoints.isNotEmpty() && plannedPoints[0].isMeetup) {
+                                listOf(startWp) + plannedPoints.drop(1)
+                            } else {
+                                listOf(startWp) + plannedPoints
+                            }
+                            activePinType = PlanningPinType.WAYPOINT
+                        }
+                    },
+                    modifier = Modifier.weight(1.05f).height(42.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F766E)),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Icon(Icons.Default.MyLocation, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text("My GPS", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, color = Color.White)
+                }
+
+                Button(
+                    onClick = {
+                        if (plannedPoints.isNotEmpty()) {
+                            plannedPoints = plannedPoints.dropLast(1)
+                        }
+                    },
+                    enabled = plannedPoints.isNotEmpty(),
+                    modifier = Modifier.weight(0.95f).height(42.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B)),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Icon(Icons.Default.Undo, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text("Undo", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, color = Color.White)
+                }
+
+                Button(
+                    onClick = { showSaveRouteDialog = true },
+                    enabled = plannedPoints.size >= 2,
+                    modifier = Modifier.weight(1.05f).height(42.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Icon(Icons.Default.Save, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text("Save", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, color = Color.White)
+                }
+
+                Button(
+                    onClick = {
+                        isPlanningMode = false
+                        plannedPoints = emptyList()
+                    },
+                    modifier = Modifier.weight(0.95f).height(42.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF334155)),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Icon(Icons.Default.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text("Exit", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, color = Color.White)
+                }
+            }
+        } else if (!isDemoMode) {
             // Real Ride Mode Controls
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -520,6 +706,13 @@ fun ConvoyHudScreen(
             currentRoute = selectedRoute,
             savedRoutes = savedRoutes,
             onDismiss = { showRouteDialog = false },
+            onStartPlanOnMap = {
+                showRouteDialog = false
+                isPlanningMode = true
+                displayMode = DisplayMode.MAP
+                plannedPoints = emptyList()
+                activePinType = PlanningPinType.START
+            },
             onRouteSelected = { newRoute ->
                 selectedRoute = newRoute
                 sessionName = newRoute.name
@@ -543,6 +736,43 @@ fun ConvoyHudScreen(
                     updateWithGpsFix(loc.latitude, loc.longitude, loc.speed, loc.bearing, loc.time)
                 }
                 showRouteDialog = false
+            }
+        )
+    }
+
+    // Option A: Save Planned Route Dialog
+    if (showSaveRouteDialog) {
+        SavePlannedRouteDialog(
+            plannedPoints = plannedPoints,
+            totalDistanceMeters = SpatialCalculator.calculatePolylineDistanceMeters(
+                plannedPoints.map { Pair(it.latitude, it.longitude) }
+            ),
+            onDismiss = { showSaveRouteDialog = false },
+            onConfirmSave = { name, startName, endName ->
+                val startPt = plannedPoints.firstOrNull()
+                val endPt = plannedPoints.lastOrNull()
+                val newRoute = RideRoute(
+                    id = "route-${System.currentTimeMillis()}",
+                    name = name,
+                    subtitle = "User Planned Route",
+                    startLocationName = startName,
+                    endLocationName = endName,
+                    startLat = startPt?.latitude ?: currentDeviceLat,
+                    startLng = startPt?.longitude ?: currentDeviceLng,
+                    endLat = endPt?.latitude ?: (startPt?.latitude ?: currentDeviceLat),
+                    endLng = endPt?.longitude ?: (startPt?.longitude ?: currentDeviceLng),
+                    description = "Interactive planned route with ${plannedPoints.size} waypoints",
+                    waypoints = plannedPoints,
+                    createdAtMs = System.currentTimeMillis()
+                )
+                routeStorage.insertRoute(newRoute)
+                savedRoutes = routeStorage.getAllRoutes()
+                selectedRoute = newRoute
+                sessionName = newRoute.name
+                simulator.setRoutePreset(newRoute)
+                showSaveRouteDialog = false
+                isPlanningMode = false
+                plannedPoints = emptyList()
             }
         )
     }
@@ -681,6 +911,7 @@ fun SetRouteDialog(
     currentRoute: RideRoute?,
     savedRoutes: List<RideRoute>,
     onDismiss: () -> Unit,
+    onStartPlanOnMap: () -> Unit,
     onRouteSelected: (RideRoute) -> Unit,
     onSaveNewRoute: (RideRoute) -> Unit,
     onDeleteRoute: (String) -> Unit,
@@ -802,6 +1033,28 @@ fun SetRouteDialog(
                         }
                     }
                 } else if (selectedTab == 1) {
+                    // Option A: Interactive Plan on Map Action
+                    Button(
+                        onClick = onStartPlanOnMap,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth().height(44.dp)
+                    ) {
+                        Icon(Icons.Default.EditLocationAlt, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("📍 PLAN ON MAP (Option A)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+
+                    Text(
+                        text = "Tap Start, Waypoints & Finish pins directly on the map with live distance tracking.",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 11.sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    HorizontalDivider(color = Color(0xFF334155), modifier = Modifier.padding(vertical = 4.dp))
+
                     // Plan New Route form
                     OutlinedTextField(
                         value = newRouteName,
@@ -1349,4 +1602,198 @@ fun RiderRosterItem(
             )
         }
     }
+}
+
+@Composable
+fun RoutePlanningBar(
+    activePinType: PlanningPinType,
+    onPinTypeSelected: (PlanningPinType) -> Unit,
+    pointsCount: Int,
+    totalDistanceMeters: Double,
+    onUseCurrentGps: () -> Unit,
+    onUndo: () -> Unit,
+    onSave: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val distKm = totalDistanceMeters / 1000.0
+
+    Surface(
+        color = Color(0xFF0F172A),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.5.dp, Color(0xFF0284C7)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "📍 TAP MAP TO PLACE PINS",
+                    color = Color(0xFF38BDF8),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Black
+                )
+
+                Text(
+                    text = "${String.format(Locale.US, "%.1f km", distKm)} • $pointsCount pts",
+                    color = Color(0xFF34D399),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            // Pin Type Selector Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                // START Pin selector
+                Surface(
+                    color = if (activePinType == PlanningPinType.START) Color(0xFF10B981) else Color(0xFF1E293B),
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.weight(1f).clickable { onPinTypeSelected(PlanningPinType.START) }
+                ) {
+                    Text(
+                        text = "🟢 START",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.padding(vertical = 6.dp)
+                    )
+                }
+
+                // WAYPOINT Pin selector
+                Surface(
+                    color = if (activePinType == PlanningPinType.WAYPOINT) Color(0xFFF59E0B) else Color(0xFF1E293B),
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.weight(1f).clickable { onPinTypeSelected(PlanningPinType.WAYPOINT) }
+                ) {
+                    Text(
+                        text = "🟡 WAYPOINT",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.padding(vertical = 6.dp)
+                    )
+                }
+
+                // FINISH Pin selector
+                Surface(
+                    color = if (activePinType == PlanningPinType.FINISH) Color(0xFFEF4444) else Color(0xFF1E293B),
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.weight(1f).clickable { onPinTypeSelected(PlanningPinType.FINISH) }
+                ) {
+                    Text(
+                        text = "🏁 FINISH",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.padding(vertical = 6.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SavePlannedRouteDialog(
+    plannedPoints: List<RouteWaypoint>,
+    totalDistanceMeters: Double,
+    onDismiss: () -> Unit,
+    onConfirmSave: (routeName: String, startName: String, endName: String) -> Unit
+) {
+    val defaultStart = plannedPoints.firstOrNull { it.isMeetup }?.name ?: "Assembly Point"
+    val defaultEnd = plannedPoints.lastOrNull { it.isRegroup }?.name ?: "Regroup Destination"
+
+    var routeName by remember { mutableStateOf("Planned Route - ${plannedPoints.size} Points") }
+    var startName by remember { mutableStateOf(defaultStart) }
+    var endName by remember { mutableStateOf(defaultEnd) }
+
+    val distKm = totalDistanceMeters / 1000.0
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Save Planned Route",
+                color = Color(0xFF38BDF8),
+                fontWeight = FontWeight.Black,
+                fontSize = 18.sp
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Total Distance: ${String.format(Locale.US, "%.1f km", distKm)} • ${plannedPoints.size} waypoints",
+                    color = Color(0xFF34D399),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp
+                )
+
+                OutlinedTextField(
+                    value = routeName,
+                    onValueChange = { routeName = it },
+                    label = { Text("Route Name (e.g. Karak to Bentong Loop)") },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White
+                    ),
+                    singleLine = true
+                )
+
+                OutlinedTextField(
+                    value = startName,
+                    onValueChange = { startName = it },
+                    label = { Text("Start / Meetup Name") },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White
+                    ),
+                    singleLine = true
+                )
+
+                OutlinedTextField(
+                    value = endName,
+                    onValueChange = { endName = it },
+                    label = { Text("Destination / Regroup Name") },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White
+                    ),
+                    singleLine = true
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (routeName.isNotBlank()) {
+                        onConfirmSave(routeName.trim(), startName.trim(), endName.trim())
+                    }
+                },
+                enabled = routeName.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7))
+            ) {
+                Text("Save to SQLite & Apply", color = Color.White, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = Color.Gray)
+            }
+        },
+        containerColor = Color(0xFF1E293B)
+    )
 }

@@ -73,4 +73,15 @@ class SpatialCalculatorTest {
         )
         assertThat(stretchedStatus).isEqualTo(ConvoySpreadStatus.STRETCHED)
     }
+
+    @Test
+    fun `calculatePolylineDistanceMeters sums distances across multiple waypoints`() {
+        val points = listOf(
+            Pair(gentingSempahLat, gentingSempahLng),
+            Pair(karakRestStopLat, karakRestStopLng),
+            Pair(gentingSempahLat, gentingSempahLng)
+        )
+        val roundTrip = SpatialCalculator.calculatePolylineDistanceMeters(points)
+        assertThat(roundTrip).isCloseTo(3771.3 * 2, within(20.0))
+    }
 }
