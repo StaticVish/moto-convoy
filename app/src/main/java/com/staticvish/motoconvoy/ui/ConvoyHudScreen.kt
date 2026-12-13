@@ -8,12 +8,18 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Login
+import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -29,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.staticvish.motoconvoy.domain.model.ConvoyRole
+import com.staticvish.motoconvoy.domain.route.RideRoutePreset
 import com.staticvish.motoconvoy.domain.session.RideSession
 import com.staticvish.motoconvoy.domain.telemetry.ConvoySpreadStatus
 import com.staticvish.motoconvoy.domain.telemetry.RiderTelemetry
@@ -52,9 +59,11 @@ fun ConvoyHudScreen(
 ) {
     val context = LocalContext.current
     val snapshot by simulator.snapshot.collectAsState()
-    var isSimulating by remember { mutableStateOf(true) }
+    var isSimulating by remember { mutableStateOf(false) } // Default: Real Clean Mode
+    var isDemoMode by remember { mutableStateOf(false) }
     var displayMode by remember { mutableStateOf(DisplayMode.MAP) }
     var showSessionDialog by remember { mutableStateOf(false) }
+    var initialDialogTab by remember { mutableIntStateOf(0) }
 
     // Active Session & User Profile State
     var sessionName by remember { mutableStateOf("Karak Sunday Twisties") }
@@ -62,11 +71,13 @@ fun ConvoyHudScreen(
     var myName by remember { mutableStateOf("Vish") }
     var myBike by remember { mutableStateOf("Tiger 900 Rally Pro") }
     var myRole by remember { mutableStateOf(ConvoyRole.LEAD) }
+    var selectedRoute by remember { mutableStateOf(RideRoutePreset.MALAYSIAN_TWISTIES.first()) }
 
     // Handle deep linked code
     LaunchedEffect(initialJoinCode) {
         if (!initialJoinCode.isNullOrBlank()) {
             sessionCode = initialJoinCode.uppercase()
+            initialDialogTab = 1 // Switch directly to Join tab
             showSessionDialog = true
         }
     }
@@ -79,9 +90,27 @@ fun ConvoyHudScreen(
         )
     }
 
-    // Simulation loop
-    LaunchedEffect(isSimulating) {
-        while (isSimulating) {
+    // Update real user in clean mode
+    LaunchedEffect(myName, myBike, myRole, isDemoMode, selectedRoute) {
+        if (!isDemoMode) {
+            val user = RiderTelemetry(
+                riderId = "vish",
+                riderName = myName,
+                bikeModel = myBike,
+                role = myRole,
+                latitude = selectedRoute.startLat,
+                longitude = selectedRoute.startLng,
+                speedKmh = 0.0,
+                bearingDegrees = selectedRoute.initialHeading,
+                timestampMs = System.currentTimeMillis()
+            )
+            simulator.updateRealUser(user)
+        }
+    }
+
+    // Simulation loop (only active during Demo Mode)
+    LaunchedEffect(isSimulating, isDemoMode) {
+        while (isSimulating && isDemoMode) {
             delay(1500)
             simulator.tick()
         }
@@ -147,13 +176,17 @@ fun ConvoyHudScreen(
                 }
 
                 Surface(
-                    color = if (isSimulating) Color(0xFF065F46) else Color(0xFF374151),
+                    color = if (isDemoMode) Color(0xFFD97706) else Color(0xFF065F46),
                     shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.clickable { showSessionDialog = true }
+                    modifier = Modifier.clickable {
+                        isDemoMode = !isDemoMode
+                        isSimulating = isDemoMode
+                        simulator.setDemoMode(isDemoMode, selectedRoute)
+                    }
                 ) {
                     Text(
-                        text = if (isSimulating) "● LIVE" else "■ PAUSE",
-                        color = if (isSimulating) Color(0xFF34D399) else Color(0xFF9CA3AF),
+                        text = if (isDemoMode) "🧪 DEMO" else "● LIVE",
+                        color = Color.White,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
@@ -162,12 +195,69 @@ fun ConvoyHudScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Demo Sandbox Route Selector Strip (Visible only in Demo Mode)
+        AnimatedVisibility(visible = isDemoMode) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF1E293B))
+                    .padding(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "🧪 DEMO ROUTES (4 TEST LOOPS):",
+                        color = Color(0xFFFDE68A),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Tap to load",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 10.sp
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    RideRoutePreset.MALAYSIAN_TWISTIES.forEach { route ->
+                        val isSelected = selectedRoute.id == route.id
+                        Surface(
+                            color = if (isSelected) Color(0xFFD97706) else Color(0xFF334155),
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier.clickable {
+                                selectedRoute = route
+                                sessionName = route.name
+                                simulator.setRoutePreset(route)
+                            }
+                        ) {
+                            Text(
+                                text = route.name,
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = if (isSelected) FontWeight.Black else FontWeight.Normal,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
 
         // Top Tactical HUD Bar
-        TacticalHudBar(snapshot = snapshot)
+        TacticalHudBar(snapshot = snapshot, isDemoMode = isDemoMode)
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         // Main Visual Area: OSM Map vs Tactical Radar Canvas
         Box(
@@ -185,72 +275,133 @@ fun ConvoyHudScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
-        // Glove-Friendly Tactical Action Buttons
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Button(
-                onClick = { isSimulating = !isSimulating },
-                modifier = Modifier.weight(1f).height(46.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B)),
-                shape = RoundedCornerShape(8.dp)
+        // Action Buttons Row: Context-sensitive (Clean Real Mode vs Demo Mode)
+        if (!isDemoMode) {
+            // Real Ride Mode Controls
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(if (isSimulating) "Pause" else "Resume", fontSize = 12.sp, color = Color.White)
+                Button(
+                    onClick = {
+                        initialDialogTab = 0
+                        showSessionDialog = true
+                    },
+                    modifier = Modifier.weight(1.1f).height(46.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("New Ride", fontSize = 12.sp, color = Color.White)
+                }
+
+                Button(
+                    onClick = {
+                        initialDialogTab = 1
+                        showSessionDialog = true
+                    },
+                    modifier = Modifier.weight(1f).height(46.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B)),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Icon(Icons.Default.Login, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Join", fontSize = 12.sp, color = Color.White)
+                }
+
+                Button(
+                    onClick = {
+                        val sendIntent = Intent().apply {
+                            action = Intent.ACTION_SEND
+                            putExtra(Intent.EXTRA_SUBJECT, "Join Convoy $sessionName")
+                            putExtra(Intent.EXTRA_TEXT, activeSession.generateInviteMessage())
+                            type = "text/plain"
+                        }
+                        val shareChooser = Intent.createChooser(sendIntent, "Share Ride Invite")
+                        context.startActivity(shareChooser)
+                    },
+                    modifier = Modifier.weight(1.1f).height(46.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Icon(Icons.Default.Share, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Share", fontSize = 12.sp, color = Color.White)
+                }
+
+                Button(
+                    onClick = {
+                        isDemoMode = true
+                        isSimulating = true
+                        simulator.setDemoMode(true, selectedRoute)
+                    },
+                    modifier = Modifier.weight(1f).height(46.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Icon(Icons.Default.Science, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Demo", fontSize = 12.sp, color = Color.White)
+                }
             }
-
-            Button(
-                onClick = { simulator.toggleStretchedPack() },
-                modifier = Modifier.weight(1.2f).height(46.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (snapshot.spreadStatus == ConvoySpreadStatus.STRETCHED) Color(0xFFB45309) else Color(0xFF1E293B)
-                ),
-                shape = RoundedCornerShape(8.dp)
+        } else {
+            // Demo Sandbox Controls
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("Test Stretch", fontSize = 12.sp, color = Color.White)
-            }
+                Button(
+                    onClick = { isSimulating = !isSimulating },
+                    modifier = Modifier.weight(1f).height(46.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B)),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(if (isSimulating) "Pause" else "Resume", fontSize = 12.sp, color = Color.White)
+                }
 
-            Button(
-                onClick = { simulator.toggleEmergencySos() },
-                modifier = Modifier.weight(1f).height(46.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (snapshot.isEmergencyActive) Color(0xFFDC2626) else Color(0xFF1E293B)
-                ),
-                shape = RoundedCornerShape(8.dp)
-            ) {
-                Text("Test SOS", fontSize = 12.sp, color = Color.White)
-            }
+                Button(
+                    onClick = { simulator.toggleStretchedPack() },
+                    modifier = Modifier.weight(1.2f).height(46.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (snapshot.spreadStatus == ConvoySpreadStatus.STRETCHED) Color(0xFFB45309) else Color(0xFF1E293B)
+                    ),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text("Stretch", fontSize = 12.sp, color = Color.White)
+                }
 
-            // Share Invite Link button with native Android Share Intent
-            Button(
-                onClick = {
-                    val sendIntent = Intent().apply {
-                        action = Intent.ACTION_SEND
-                        putExtra(Intent.EXTRA_SUBJECT, "Join Convoy $sessionName")
-                        putExtra(Intent.EXTRA_TEXT, activeSession.generateInviteMessage())
-                        type = "text/plain"
-                    }
-                    val shareChooser = Intent.createChooser(sendIntent, "Share Ride Invite")
-                    context.startActivity(shareChooser)
-                },
-                modifier = Modifier.weight(1.1f).height(46.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)),
-                shape = RoundedCornerShape(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Share,
-                    contentDescription = "Share",
-                    tint = Color.White,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Share", fontSize = 12.sp, color = Color.White)
+                Button(
+                    onClick = { simulator.toggleEmergencySos() },
+                    modifier = Modifier.weight(1f).height(46.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (snapshot.isEmergencyActive) Color(0xFFDC2626) else Color(0xFF1E293B)
+                    ),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text("SOS", fontSize = 12.sp, color = Color.White)
+                }
+
+                Button(
+                    onClick = {
+                        isDemoMode = false
+                        isSimulating = false
+                        simulator.setDemoMode(false, selectedRoute)
+                    },
+                    modifier = Modifier.weight(1.1f).height(46.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF475569)),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Icon(Icons.Default.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Exit", fontSize = 12.sp, color = Color.White)
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -258,7 +409,7 @@ fun ConvoyHudScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "ACTIVE CONVOY ROSTER (${snapshot.riders.size})",
+                text = if (isDemoMode) "DEMO CONVOY ROSTER (${snapshot.riders.size})" else "ACTIVE RIDERS (${snapshot.riders.size})",
                 color = Color(0xFF94A3B8),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
@@ -290,18 +441,20 @@ fun ConvoyHudScreen(
     // Comprehensive Multi-Ride Group & Session Manager Dialog
     if (showSessionDialog) {
         SessionManagerDialog(
+            initialTab = initialDialogTab,
             currentSessionName = sessionName,
             currentSessionCode = sessionCode,
             currentRiderName = myName,
             currentBikeModel = myBike,
             currentRole = myRole,
             onDismiss = { showSessionDialog = false },
-            onSessionUpdated = { newName, newCode, rider, bike, role ->
+            onSessionUpdated = { newName, newCode, rider, bike, role, route ->
                 sessionName = newName
                 sessionCode = newCode
                 myName = rider
                 myBike = bike
                 myRole = role
+                route?.let { selectedRoute = it }
                 showSessionDialog = false
             }
         )
@@ -310,15 +463,16 @@ fun ConvoyHudScreen(
 
 @Composable
 fun SessionManagerDialog(
+    initialTab: Int = 0,
     currentSessionName: String,
     currentSessionCode: String,
     currentRiderName: String,
     currentBikeModel: String,
     currentRole: ConvoyRole,
     onDismiss: () -> Unit,
-    onSessionUpdated: (sessionName: String, sessionCode: String, riderName: String, bikeModel: String, role: ConvoyRole) -> Unit
+    onSessionUpdated: (sessionName: String, sessionCode: String, riderName: String, bikeModel: String, role: ConvoyRole, route: RideRoutePreset?) -> Unit
 ) {
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by remember { mutableIntStateOf(initialTab) }
 
     // Create Tab State
     var createName by remember { mutableStateOf(currentSessionName) }
@@ -326,6 +480,7 @@ fun SessionManagerDialog(
     var createRider by remember { mutableStateOf(currentRiderName) }
     var createBike by remember { mutableStateOf(currentBikeModel) }
     var createRole by remember { mutableStateOf(ConvoyRole.LEAD) }
+    var selectedPreset by remember { mutableStateOf<RideRoutePreset?>(RideRoutePreset.MALAYSIAN_TWISTIES.first()) }
 
     // Join Tab State
     var joinCode by remember { mutableStateOf(currentSessionCode) }
@@ -363,13 +518,47 @@ fun SessionManagerDialog(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 if (selectedTab == 0) {
                     // Create New Session
+                    Text(
+                        text = "Quick Select Route Preset:",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        RideRoutePreset.MALAYSIAN_TWISTIES.forEach { preset ->
+                            val isSel = selectedPreset?.id == preset.id
+                            Surface(
+                                color = if (isSel) Color(0xFF0284C7) else Color(0xFF334155),
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier.clickable {
+                                    selectedPreset = preset
+                                    createName = preset.name
+                                }
+                            ) {
+                                Text(
+                                    text = preset.name,
+                                    fontSize = 10.sp,
+                                    color = Color.White,
+                                    fontWeight = if (isSel) FontWeight.Black else FontWeight.Normal,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
                     OutlinedTextField(
                         value = createName,
                         onValueChange = { createName = it },
-                        label = { Text("Ride Name (e.g. Genting Morning)") },
+                        label = { Text("Ride Name") },
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = Color.White,
                             unfocusedTextColor = Color.White
@@ -386,7 +575,7 @@ fun SessionManagerDialog(
                             color = Color(0xFF34D399),
                             fontWeight = FontWeight.Black,
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 16.sp
+                            fontSize = 15.sp
                         )
                         Button(
                             onClick = { createCode = RideSession.generateSessionCode("KL") },
@@ -489,9 +678,9 @@ fun SessionManagerDialog(
             Button(
                 onClick = {
                     if (selectedTab == 0) {
-                        onSessionUpdated(createName, createCode, createRider, createBike, createRole)
+                        onSessionUpdated(createName, createCode, createRider, createBike, createRole, selectedPreset)
                     } else {
-                        onSessionUpdated("Group $joinCode", joinCode, joinRider, joinBike, joinRole)
+                        onSessionUpdated("Group $joinCode", joinCode, joinRider, joinBike, joinRole, null)
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7))
@@ -509,7 +698,7 @@ fun SessionManagerDialog(
 }
 
 @Composable
-fun TacticalHudBar(snapshot: ConvoySnapshot) {
+fun TacticalHudBar(snapshot: ConvoySnapshot, isDemoMode: Boolean = false) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = Color(0xFF111827)),
@@ -561,15 +750,15 @@ fun TacticalHudBar(snapshot: ConvoySnapshot) {
                 Column {
                     Text("ROAD LEAD", color = Color(0xFF94A3B8), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        text = snapshot.leadRider?.riderName ?: "N/A",
+                        text = snapshot.leadRider?.riderName ?: "Awaiting",
                         color = Color(0xFFF59E0B),
-                        fontSize = 16.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.Black
                     )
                     Text(
                         text = "${snapshot.leadRider?.speedKmh?.toInt() ?: 0} km/h",
                         color = Color(0xFFE2E8F0),
-                        fontSize = 12.sp
+                        fontSize = 11.sp
                     )
                 }
 
@@ -577,14 +766,14 @@ fun TacticalHudBar(snapshot: ConvoySnapshot) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("PACK SPREAD", color = Color(0xFF94A3B8), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        text = SpatialCalculator.formatDistanceDelta(snapshot.convoySpreadMeters).replace("+", ""),
+                        text = if (!isDemoMode && snapshot.riders.size <= 1) "SOLO / ASSEMBLE" else SpatialCalculator.formatDistanceDelta(snapshot.convoySpreadMeters).replace("+", ""),
                         color = if (snapshot.spreadStatus == ConvoySpreadStatus.STRETCHED) Color(0xFFEF4444) else Color(0xFF10B981),
-                        fontSize = 20.sp,
+                        fontSize = if (!isDemoMode && snapshot.riders.size <= 1) 13.sp else 18.sp,
                         fontWeight = FontWeight.Black,
                         fontFamily = FontFamily.Monospace
                     )
                     Text(
-                        text = snapshot.spreadStatus.name,
+                        text = if (!isDemoMode && snapshot.riders.size <= 1) "Awaiting Pack" else snapshot.spreadStatus.name,
                         color = if (snapshot.spreadStatus == ConvoySpreadStatus.STRETCHED) Color(0xFFF87171) else Color(0xFF34D399),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold
@@ -595,15 +784,15 @@ fun TacticalHudBar(snapshot: ConvoySnapshot) {
                 Column(horizontalAlignment = Alignment.End) {
                     Text("TAIL SWEEP", color = Color(0xFF94A3B8), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        text = snapshot.sweepRider?.riderName ?: "N/A",
+                        text = snapshot.sweepRider?.riderName ?: if (!isDemoMode) "Unclaimed" else "N/A",
                         color = Color(0xFFEF4444),
-                        fontSize = 16.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.Black
                     )
                     Text(
                         text = "${snapshot.sweepRider?.speedKmh?.toInt() ?: 0} km/h",
                         color = Color(0xFFE2E8F0),
-                        fontSize = 12.sp
+                        fontSize = 11.sp
                     )
                 }
             }

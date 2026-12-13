@@ -1,6 +1,7 @@
 package com.staticvish.motoconvoy.simulation
 
 import com.staticvish.motoconvoy.domain.model.ConvoyRole
+import com.staticvish.motoconvoy.domain.route.RideRoutePreset
 import com.staticvish.motoconvoy.domain.telemetry.ConvoySpreadStatus
 import com.staticvish.motoconvoy.domain.telemetry.RiderTelemetry
 import com.staticvish.motoconvoy.domain.telemetry.SpatialCalculator
@@ -16,23 +17,80 @@ data class ConvoySnapshot(
     val sweepRider: RiderTelemetry?,
     val convoySpreadMeters: Double,
     val spreadStatus: ConvoySpreadStatus,
-    val isEmergencyActive: Boolean
+    val isEmergencyActive: Boolean,
+    val isDemoMode: Boolean = false,
+    val currentRoute: RideRoutePreset = RideRoutePreset.MALAYSIAN_TWISTIES.first()
 )
 
 class ConvoySimulator {
 
-    // Base coordinate: Karak Highway near Genting Sempah
-    private var baseLat = 3.3516
-    private var baseLng = 101.7894
-    private var currentHeading = 215.0 // heading towards KL / Ulu Yam twisties
+    private var activeRoute: RideRoutePreset = RideRoutePreset.MALAYSIAN_TWISTIES.first()
+    private var baseLat = activeRoute.startLat
+    private var baseLng = activeRoute.startLng
+    private var currentHeading = activeRoute.initialHeading
     private var step = 0
     private var isStretchedMode = false
     private var emergencyRiderId: String? = null
+    private var isDemoActive = false
 
-    private val _snapshot = MutableStateFlow(createInitialSnapshot())
+    private val _snapshot = MutableStateFlow(createCleanSnapshot())
     val snapshot: StateFlow<ConvoySnapshot> = _snapshot.asStateFlow()
 
-    private fun createInitialSnapshot(): ConvoySnapshot {
+    fun setDemoMode(enabled: Boolean, route: RideRoutePreset = activeRoute) {
+        isDemoActive = enabled
+        activeRoute = route
+        baseLat = route.startLat
+        baseLng = route.startLng
+        currentHeading = route.initialHeading
+        step = 0
+        isStretchedMode = false
+        emergencyRiderId = null
+        _snapshot.value = if (enabled) createDemoSnapshot() else createCleanSnapshot()
+    }
+
+    fun setRoutePreset(route: RideRoutePreset) {
+        activeRoute = route
+        baseLat = route.startLat
+        baseLng = route.startLng
+        currentHeading = route.initialHeading
+        step = 0
+        if (isDemoActive) {
+            _snapshot.value = createDemoSnapshot()
+        }
+    }
+
+    fun updateRealUser(rider: RiderTelemetry) {
+        if (!isDemoActive) {
+            _snapshot.value = createCleanSnapshot(rider)
+        }
+    }
+
+    private fun createCleanSnapshot(
+        user: RiderTelemetry = RiderTelemetry(
+            riderId = "vish",
+            riderName = "Vish",
+            bikeModel = "Tiger 900 Rally Pro",
+            role = ConvoyRole.LEAD,
+            latitude = activeRoute.startLat,
+            longitude = activeRoute.startLng,
+            speedKmh = 0.0,
+            bearingDegrees = activeRoute.initialHeading,
+            timestampMs = System.currentTimeMillis()
+        )
+    ): ConvoySnapshot {
+        return ConvoySnapshot(
+            riders = listOf(user),
+            leadRider = if (user.role == ConvoyRole.LEAD) user else null,
+            sweepRider = if (user.role == ConvoyRole.SWEEP) user else null,
+            convoySpreadMeters = 0.0,
+            spreadStatus = ConvoySpreadStatus.NORMAL,
+            isEmergencyActive = false,
+            isDemoMode = false,
+            currentRoute = activeRoute
+        )
+    }
+
+    private fun createDemoSnapshot(): ConvoySnapshot {
         val now = System.currentTimeMillis()
         val spacing = if (isStretchedMode) 0.006 else 0.0018 // approx 200m normal vs 700m stretched per gap
 
@@ -61,11 +119,15 @@ class ConvoySimulator {
             sweepRider = sweep,
             convoySpreadMeters = spreadMeters,
             spreadStatus = status,
-            isEmergencyActive = emergencyRiderId != null
+            isEmergencyActive = emergencyRiderId != null,
+            isDemoMode = true,
+            currentRoute = activeRoute
         )
     }
 
     fun tick() {
+        if (!isDemoActive) return
+
         step++
         // Gentle winding curve simulation (sinusoidal twisty road)
         val deltaAngle = sin(step * 0.15) * 8.0
@@ -80,16 +142,18 @@ class ConvoySimulator {
         baseLat += (cos(rad) * distanceTraveledMeters) / metersPerDegreeLat
         baseLng += (sin(rad) * distanceTraveledMeters) / metersPerDegreeLng
 
-        _snapshot.value = createInitialSnapshot()
+        _snapshot.value = createDemoSnapshot()
     }
 
     fun toggleStretchedPack() {
+        if (!isDemoActive) return
         isStretchedMode = !isStretchedMode
-        _snapshot.value = createInitialSnapshot()
+        _snapshot.value = createDemoSnapshot()
     }
 
     fun toggleEmergencySos() {
+        if (!isDemoActive) return
         emergencyRiderId = if (emergencyRiderId == null) "r5" else null
-        _snapshot.value = createInitialSnapshot()
+        _snapshot.value = createDemoSnapshot()
     }
 }
