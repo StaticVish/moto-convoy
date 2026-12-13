@@ -894,10 +894,9 @@ fun SetRouteDialog(
                 }
             }
         },
-        confirmButton = {},
-        dismissButton = {
+        confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Close", color = Color.Gray)
+                Text("Done", color = Color(0xFF38BDF8), fontWeight = FontWeight.Bold)
             }
         },
         containerColor = Color(0xFF1E293B)

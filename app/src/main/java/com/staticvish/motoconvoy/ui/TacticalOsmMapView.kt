@@ -77,7 +77,8 @@ fun TacticalOsmMapView(
         Column(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(8.dp),
+                .padding(8.dp)
+                .zIndex(10f),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // Locate Me Button (GPS)
