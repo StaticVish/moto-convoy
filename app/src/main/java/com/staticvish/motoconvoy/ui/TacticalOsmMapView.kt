@@ -19,6 +19,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import com.staticvish.motoconvoy.domain.model.ConvoyRole
 import com.staticvish.motoconvoy.domain.telemetry.RiderTelemetry
 import com.staticvish.motoconvoy.simulation.ConvoySnapshot
