@@ -60,7 +60,8 @@ fun TacticalOsmMapView(
 
                     controller.setZoom(13.5)
                     val initialCenter = snapshot.leadRider?.let { GeoPoint(it.latitude, it.longitude) }
-                        ?: GeoPoint(snapshot.currentRoute.startLat, snapshot.currentRoute.startLng)
+                        ?: snapshot.currentRoute?.let { GeoPoint(it.startLat, it.startLng) }
+                        ?: GeoPoint(0.0, 0.0)
                     controller.setCenter(initialCenter)
                     mapViewRef = this
                 }
@@ -137,7 +138,7 @@ private fun updateMapOverlays(
     mapView.overlays.addAll(overlaysToKeep)
 
     // 1. Draw Planned Route Polyline & Waypoints (if available)
-    val waypoints = snapshot.currentRoute.waypoints
+    val waypoints = snapshot.currentRoute?.waypoints ?: emptyList()
     if (waypoints.isNotEmpty()) {
         val plannedRoutePolyline = Polyline(mapView).apply {
             outlinePaint.color = Color.rgb(245, 158, 11) // Amber route line

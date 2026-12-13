@@ -16,12 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Login
-import androidx.compose.material.icons.filled.MyLocation
-import androidx.compose.material.icons.filled.Science
-import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -36,7 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.staticvish.motoconvoy.domain.model.ConvoyRole
-import com.staticvish.motoconvoy.domain.route.RideRoutePreset
+import com.staticvish.motoconvoy.domain.route.RideRoute
 import com.staticvish.motoconvoy.domain.session.RideSession
 import com.staticvish.motoconvoy.domain.telemetry.ConvoySpreadStatus
 import com.staticvish.motoconvoy.domain.telemetry.RiderTelemetry
@@ -44,7 +39,10 @@ import com.staticvish.motoconvoy.domain.telemetry.SpatialCalculator
 import com.staticvish.motoconvoy.location.LocationHelper
 import com.staticvish.motoconvoy.simulation.ConvoySimulator
 import com.staticvish.motoconvoy.simulation.ConvoySnapshot
+import com.staticvish.motoconvoy.storage.*
 import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.*
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -61,117 +59,112 @@ fun ConvoyHudScreen(
 ) {
     val context = LocalContext.current
     val locationHelper = remember { LocationHelper(context) }
+    val profileStorage = remember { ProfileStorage(context) }
+    val routeStorage = remember { RouteStorage(context) }
+    val historyStorage = remember { RideHistoryStorage(context) }
+
     val snapshot by simulator.snapshot.collectAsState()
-    var isSimulating by remember { mutableStateOf(false) } // Default: Real Clean Mode
+    var isSimulating by remember { mutableStateOf(false) }
     var isDemoMode by remember { mutableStateOf(false) }
     var displayMode by remember { mutableStateOf(DisplayMode.MAP) }
+
+    // Dialog Visibilities
     var showSessionDialog by remember { mutableStateOf(false) }
     var showRouteDialog by remember { mutableStateOf(false) }
+    var showProfileDialog by remember { mutableStateOf(!profileStorage.isConfigured()) }
     var initialDialogTab by remember { mutableIntStateOf(0) }
 
-    // Active Session & User Profile State
-    var sessionName by remember { mutableStateOf("Karak & Genting Sempah") }
-    var sessionCode by remember { mutableStateOf("KL-8924") }
-    var myName by remember { mutableStateOf("Vish") }
-    var myBike by remember { mutableStateOf("Tiger 900 Rally Pro") }
-    var myRole by remember { mutableStateOf(ConvoyRole.LEAD) }
-    var selectedRoute by remember { mutableStateOf(RideRoutePreset.MALAYSIAN_TWISTIES.first()) }
+    // Persistent Profile State
+    var riderProfile by remember { mutableStateOf(profileStorage.getProfile()) }
 
-    // Helper to lock onto phone GPS location
-    fun locateDevice(updateRouteName: Boolean = false) {
-        locationHelper.requestSingleUpdate { loc ->
-            val routeToUse = if (updateRouteName) {
-                RideRoutePreset.createCustomRoute(
-                    name = "Current Location Ride",
-                    startName = "My GPS Position",
-                    startLat = loc.latitude,
-                    startLng = loc.longitude
-                )
-            } else {
-                selectedRoute.copy(startLat = loc.latitude, startLng = loc.longitude)
-            }
-            selectedRoute = routeToUse
-            if (updateRouteName) {
-                sessionName = routeToUse.name
-            }
-            val user = RiderTelemetry(
-                riderId = "vish",
-                riderName = myName,
-                bikeModel = myBike,
-                role = myRole,
-                latitude = loc.latitude,
-                longitude = loc.longitude,
-                speedKmh = (loc.speed * 3.6).toDouble(),
-                bearingDegrees = if (loc.hasBearing()) loc.bearing.toDouble() else selectedRoute.initialHeading,
-                timestampMs = loc.time
+    // Persistent Routes & History
+    var savedRoutes by remember { mutableStateOf(routeStorage.getAllRoutes()) }
+    var rideHistory by remember { mutableStateOf(historyStorage.getAllHistory()) }
+
+    // Current Session & Route State
+    var sessionName by remember { mutableStateOf("Live Convoy Ride") }
+    var sessionCode by remember { mutableStateOf(RideSession.generateSessionCode("MOTO")) }
+    var selectedRoute by remember { mutableStateOf<RideRoute?>(null) }
+    var currentDeviceLat by remember { mutableDoubleStateOf(0.0) }
+    var currentDeviceLng by remember { mutableDoubleStateOf(0.0) }
+
+    // Helper to sync device GPS location
+    fun updateWithGpsFix(lat: Double, lng: Double, speed: Float = 0f, bearing: Float = 0f, time: Long = System.currentTimeMillis()) {
+        currentDeviceLat = lat
+        currentDeviceLng = lng
+
+        if (selectedRoute == null) {
+            val defaultRoute = RideRoute.createRoute(
+                name = "Live Location Ride",
+                startName = "Device Position",
+                startLat = lat,
+                startLng = lng
             )
-            simulator.updateRealUser(user, routeToUse)
+            selectedRoute = defaultRoute
+            sessionName = defaultRoute.name
         }
+
+        val user = RiderTelemetry(
+            riderId = riderProfile.riderId,
+            riderName = riderProfile.name.ifBlank { "Rider" },
+            bikeModel = riderProfile.bikeModel.ifBlank { "Motorcycle" },
+            role = riderProfile.preferredRole,
+            latitude = lat,
+            longitude = lng,
+            speedKmh = (speed * 3.6).toDouble(),
+            bearingDegrees = bearing.toDouble(),
+            timestampMs = time
+        )
+        simulator.updateRealUser(user, selectedRoute)
     }
 
-    // Auto-locate device GPS on clean startup if available
+    // Auto-query device GPS hardware on startup (Zero hardcoded fallback coordinates)
     LaunchedEffect(Unit) {
-        val lastLoc = locationHelper.getLastKnownLocation()
-        if (lastLoc != null) {
-            val liveRoute = RideRoutePreset.createCustomRoute(
-                name = "Kuala Lumpur Ride",
-                startName = "Current Location (KL)",
-                startLat = lastLoc.latitude,
-                startLng = lastLoc.longitude
-            )
-            selectedRoute = liveRoute
-            sessionName = liveRoute.name
-            val user = RiderTelemetry(
-                riderId = "vish",
-                riderName = myName,
-                bikeModel = myBike,
-                role = myRole,
-                latitude = lastLoc.latitude,
-                longitude = lastLoc.longitude,
-                speedKmh = 0.0,
-                bearingDegrees = 0.0,
-                timestampMs = lastLoc.time
-            )
-            simulator.updateRealUser(user, liveRoute)
+        val lastKnown = locationHelper.getLastKnownLocation()
+        if (lastKnown != null) {
+            updateWithGpsFix(lastKnown.latitude, lastKnown.longitude, lastKnown.speed, lastKnown.bearing, lastKnown.time)
+        }
+        locationHelper.requestSingleUpdate { loc ->
+            updateWithGpsFix(loc.latitude, loc.longitude, loc.speed, loc.bearing, loc.time)
         }
     }
 
-    // Handle deep linked code
+    // Deep Linking Handler
     LaunchedEffect(initialJoinCode) {
         if (!initialJoinCode.isNullOrBlank()) {
             sessionCode = initialJoinCode.uppercase()
-            initialDialogTab = 1 // Switch directly to Join tab
+            initialDialogTab = 1
             showSessionDialog = true
         }
     }
 
-    val activeSession = remember(sessionCode, sessionName) {
+    val activeSession = remember(sessionCode, sessionName, riderProfile.riderId) {
         RideSession(
             sessionCode = sessionCode,
             sessionName = sessionName,
-            hostRiderId = "vish"
+            hostRiderId = riderProfile.riderId
         )
     }
 
-    // Update real user in clean mode
-    LaunchedEffect(myName, myBike, myRole, isDemoMode, selectedRoute) {
-        if (!isDemoMode) {
+    // Update real user in clean mode when profile changes
+    LaunchedEffect(riderProfile, isDemoMode, selectedRoute) {
+        if (!isDemoMode && currentDeviceLat != 0.0) {
             val user = RiderTelemetry(
-                riderId = "vish",
-                riderName = myName,
-                bikeModel = myBike,
-                role = myRole,
-                latitude = selectedRoute.startLat,
-                longitude = selectedRoute.startLng,
+                riderId = riderProfile.riderId,
+                riderName = riderProfile.name.ifBlank { "Rider" },
+                bikeModel = riderProfile.bikeModel.ifBlank { "Motorcycle" },
+                role = riderProfile.preferredRole,
+                latitude = selectedRoute?.startLat ?: currentDeviceLat,
+                longitude = selectedRoute?.startLng ?: currentDeviceLng,
                 speedKmh = 0.0,
-                bearingDegrees = selectedRoute.initialHeading,
+                bearingDegrees = selectedRoute?.initialHeading ?: 0.0,
                 timestampMs = System.currentTimeMillis()
             )
             simulator.updateRealUser(user, selectedRoute)
         }
     }
 
-    // Simulation loop (only active during Demo Mode)
+    // Demo Simulation loop
     LaunchedEffect(isSimulating, isDemoMode) {
         while (isSimulating && isDemoMode) {
             delay(1500)
@@ -208,14 +201,28 @@ fun ConvoyHudScreen(
                         fontWeight = FontWeight.Medium
                     )
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "🗺️",
-                        fontSize = 11.sp
-                    )
+                    Text(text = "🗺️", fontSize = 11.sp)
                 }
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                // Profile Edit Icon
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF1E293B))
+                        .clickable { showProfileDialog = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Person,
+                        contentDescription = "Profile",
+                        tint = Color(0xFF38BDF8),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+
                 // View Mode Switcher: MAP vs RADAR
                 Surface(
                     color = if (displayMode == DisplayMode.MAP) Color(0xFF0284C7) else Color(0xFF1E293B),
@@ -267,7 +274,7 @@ fun ConvoyHudScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Demo Sandbox Route Selector Strip (Visible only in Demo Mode)
+        // Demo Sandbox Banner (Visible only in Demo Mode)
         AnimatedVisibility(visible = isDemoMode) {
             Column(
                 modifier = Modifier
@@ -276,49 +283,17 @@ fun ConvoyHudScreen(
                     .background(Color(0xFF1E293B))
                     .padding(8.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "🧪 DEMO ROUTES (4 TEST LOOPS):",
-                        color = Color(0xFFFDE68A),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Tap to load",
-                        color = Color(0xFF94A3B8),
-                        fontSize = 10.sp
-                    )
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    RideRoutePreset.MALAYSIAN_TWISTIES.forEach { route ->
-                        val isSelected = selectedRoute.id == route.id
-                        Surface(
-                            color = if (isSelected) Color(0xFFD97706) else Color(0xFF334155),
-                            shape = RoundedCornerShape(6.dp),
-                            modifier = Modifier.clickable {
-                                selectedRoute = route
-                                sessionName = route.name
-                                simulator.setRoutePreset(route)
-                            }
-                        ) {
-                            Text(
-                                text = route.name,
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = if (isSelected) FontWeight.Black else FontWeight.Normal,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                }
+                Text(
+                    text = "🧪 DEMO SANDBOX MODE (Simulated Convoy)",
+                    color = Color(0xFFFDE68A),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Generates neutral tactical formations anchored to your active location.",
+                    color = Color(0xFF94A3B8),
+                    fontSize = 10.sp
+                )
             }
         }
 
@@ -341,7 +316,11 @@ fun ConvoyHudScreen(
             if (displayMode == DisplayMode.MAP) {
                 TacticalOsmMapView(
                     snapshot = snapshot,
-                    onLocateMe = { locateDevice(updateRouteName = false) },
+                    onLocateMe = {
+                        locationHelper.requestSingleUpdate { loc ->
+                            updateWithGpsFix(loc.latitude, loc.longitude, loc.speed, loc.bearing, loc.time)
+                        }
+                    },
                     onOpenRouteDialog = { showRouteDialog = true }
                 )
             } else {
@@ -351,7 +330,7 @@ fun ConvoyHudScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Action Buttons Row: Context-sensitive (Clean Real Mode vs Demo Mode)
+        // Action Buttons Row: Context-sensitive
         if (!isDemoMode) {
             // Real Ride Mode Controls
             Row(
@@ -499,7 +478,7 @@ fun ConvoyHudScreen(
             )
 
             Text(
-                text = "Route: ${selectedRoute.name}",
+                text = "Route: ${selectedRoute?.name ?: "Current Location"}",
                 color = Color(0xFF38BDF8),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
@@ -520,10 +499,26 @@ fun ConvoyHudScreen(
         }
     }
 
-    // Set Ride Route Dialog (Presets + Live Device GPS + Custom)
+    // First Launch / Profile Setup Dialog
+    if (showProfileDialog) {
+        RiderProfileDialog(
+            currentProfile = riderProfile,
+            onDismiss = {
+                if (profileStorage.isConfigured()) showProfileDialog = false
+            },
+            onSaveProfile = { name, bike, role ->
+                val updated = profileStorage.saveProfile(name, bike, role)
+                riderProfile = updated
+                showProfileDialog = false
+            }
+        )
+    }
+
+    // Set Ride Route Dialog (Saved SQLite Routes + Dynamic Plan Creator + Live GPS)
     if (showRouteDialog) {
         SetRouteDialog(
             currentRoute = selectedRoute,
+            savedRoutes = savedRoutes,
             onDismiss = { showRouteDialog = false },
             onRouteSelected = { newRoute ->
                 selectedRoute = newRoute
@@ -531,33 +526,54 @@ fun ConvoyHudScreen(
                 simulator.setRoutePreset(newRoute)
                 showRouteDialog = false
             },
+            onSaveNewRoute = { newRoute ->
+                routeStorage.insertRoute(newRoute)
+                savedRoutes = routeStorage.getAllRoutes()
+                selectedRoute = newRoute
+                sessionName = newRoute.name
+                simulator.setRoutePreset(newRoute)
+                showRouteDialog = false
+            },
+            onDeleteRoute = { routeId ->
+                routeStorage.deleteRoute(routeId)
+                savedRoutes = routeStorage.getAllRoutes()
+            },
             onUseCurrentGps = {
-                locateDevice(updateRouteName = true)
+                locationHelper.requestSingleUpdate { loc ->
+                    updateWithGpsFix(loc.latitude, loc.longitude, loc.speed, loc.bearing, loc.time)
+                }
                 showRouteDialog = false
             }
         )
     }
 
-    // Comprehensive Multi-Ride Group & Session Manager Dialog
+    // Session Manager & History Dialog
     if (showSessionDialog) {
         SessionManagerDialog(
             initialTab = initialDialogTab,
             currentSessionName = sessionName,
             currentSessionCode = sessionCode,
-            currentRiderName = myName,
-            currentBikeModel = myBike,
-            currentRole = myRole,
+            currentRiderProfile = riderProfile,
+            savedRoutes = savedRoutes,
+            rideHistory = rideHistory,
             onDismiss = { showSessionDialog = false },
-            onSessionUpdated = { newName, newCode, rider, bike, role, route ->
+            onSessionUpdated = { newName, newCode, role, route ->
                 sessionName = newName
                 sessionCode = newCode
-                myName = rider
-                myBike = bike
-                myRole = role
                 route?.let {
                     selectedRoute = it
                     simulator.setRoutePreset(it)
                 }
+                // Record into SQLite ride history
+                historyStorage.recordRide(
+                    RideHistoryRecord(
+                        sessionCode = newCode,
+                        sessionName = newName,
+                        roleClaimed = role.name,
+                        routeName = route?.name ?: "Live Location Ride"
+                    )
+                )
+                rideHistory = historyStorage.getAllHistory()
                 showSessionDialog = false
             }
         )
@@ -565,25 +581,124 @@ fun ConvoyHudScreen(
 }
 
 @Composable
-fun SetRouteDialog(
-    currentRoute: RideRoutePreset,
+fun RiderProfileDialog(
+    currentProfile: RiderProfile,
     onDismiss: () -> Unit,
-    onRouteSelected: (RideRoutePreset) -> Unit,
+    onSaveProfile: (name: String, bikeModel: String, role: ConvoyRole) -> Unit
+) {
+    var name by remember { mutableStateOf(currentProfile.name) }
+    var bike by remember { mutableStateOf(currentProfile.bikeModel) }
+    var role by remember { mutableStateOf(currentProfile.preferredRole) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Rider Profile Setup",
+                color = Color(0xFF38BDF8),
+                fontWeight = FontWeight.Black,
+                fontSize = 18.sp
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Saved locally on your device for all future convoy rides.",
+                    color = Color(0xFF94A3B8),
+                    fontSize = 11.sp
+                )
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Rider Name / Handle") },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White
+                    ),
+                    singleLine = true
+                )
+                OutlinedTextField(
+                    value = bike,
+                    onValueChange = { bike = it },
+                    label = { Text("Motorcycle Make & Model") },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White
+                    ),
+                    singleLine = true
+                )
+                Text(
+                    text = "Default Convoy Role:",
+                    color = Color(0xFF94A3B8),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(ConvoyRole.LEAD, ConvoyRole.SWEEP, ConvoyRole.PACK).forEach { r ->
+                        val isSel = role == r
+                        Surface(
+                            color = if (isSel) Color(0xFF0284C7) else Color(0xFF1E293B),
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier.clickable { role = r }
+                        ) {
+                            Text(
+                                text = r.title.split("/").first().trim(),
+                                fontSize = 10.sp,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (name.isNotBlank() && bike.isNotBlank()) {
+                        onSaveProfile(name, bike, role)
+                    }
+                },
+                enabled = name.isNotBlank() && bike.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7))
+            ) {
+                Text("Save Profile", color = Color.White, fontWeight = FontWeight.Bold)
+            }
+        },
+        containerColor = Color(0xFF1E293B)
+    )
+}
+
+@Composable
+fun SetRouteDialog(
+    currentRoute: RideRoute?,
+    savedRoutes: List<RideRoute>,
+    onDismiss: () -> Unit,
+    onRouteSelected: (RideRoute) -> Unit,
+    onSaveNewRoute: (RideRoute) -> Unit,
+    onDeleteRoute: (String) -> Unit,
     onUseCurrentGps: () -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
 
-    // Custom Route inputs
-    var customName by remember { mutableStateOf("Sunday Weekend Run") }
-    var customStart by remember { mutableStateOf("Petronas Solaris Besraya") }
-    var customEnd by remember { mutableStateOf("Lemang Tok Ki (Bentong)") }
+    // Plan New Route form
+    var newRouteName by remember { mutableStateOf("") }
+    var startLocationName by remember { mutableStateOf("") }
+    var destinationLocationName by remember { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Column {
                 Text(
-                    text = "Set Ride Route",
+                    text = "Manage Ride Routes",
                     color = Color(0xFF38BDF8),
                     fontWeight = FontWeight.Black,
                     fontSize = 18.sp
@@ -597,17 +712,17 @@ fun SetRouteDialog(
                     Tab(
                         selected = selectedTab == 0,
                         onClick = { selectedTab = 0 },
-                        text = { Text("TWISTIES", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        text = { Text("SAVED", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                     )
                     Tab(
                         selected = selectedTab == 1,
                         onClick = { selectedTab = 1 },
-                        text = { Text("LIVE GPS", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        text = { Text("PLAN NEW", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                     )
                     Tab(
                         selected = selectedTab == 2,
                         onClick = { selectedTab = 2 },
-                        text = { Text("CUSTOM", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        text = { Text("LIVE GPS", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                     )
                 }
             }
@@ -618,54 +733,130 @@ fun SetRouteDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (selectedTab == 0) {
-                    Text(
-                        text = "Curated Malaysian Twisty Routes:",
-                        color = Color(0xFF94A3B8),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    RideRoutePreset.MALAYSIAN_TWISTIES.forEach { route ->
-                        val isSelected = currentRoute.id == route.id
-                        Surface(
-                            color = if (isSelected) Color(0xFF0369A1) else Color(0xFF1E293B),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onRouteSelected(route) }
+                    // Saved Routes from SQLite
+                    if (savedRoutes.isEmpty()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                            Text(
+                                text = "No saved routes yet.",
+                                color = Color(0xFF94A3B8),
+                                fontSize = 13.sp
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Tap 'PLAN NEW' to create your first route.",
+                                color = Color(0xFF64748B),
+                                fontSize = 11.sp
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.heightIn(max = 260.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(savedRoutes, key = { it.id }) { route ->
+                                val isSelected = currentRoute?.id == route.id
+                                Surface(
+                                    color = if (isSelected) Color(0xFF0369A1) else Color(0xFF1E293B),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.fillMaxWidth().clickable { onRouteSelected(route) }
                                 ) {
-                                    Text(
-                                        text = route.name,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp
-                                    )
-                                    Text(
-                                        text = route.subtitle,
-                                        color = Color(0xFF38BDF8),
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = route.name,
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 13.sp
+                                            )
+                                            Text(
+                                                text = "🟢 ${route.startLocationName}",
+                                                color = Color(0xFF34D399),
+                                                fontSize = 11.sp
+                                            )
+                                            if (route.endLocationName.isNotBlank()) {
+                                                Text(
+                                                    text = "🏁 ${route.endLocationName}",
+                                                    color = Color(0xFFF87171),
+                                                    fontSize = 11.sp
+                                                )
+                                            }
+                                        }
+                                        IconButton(onClick = { onDeleteRoute(route.id) }) {
+                                            Icon(
+                                                imageVector = Icons.Default.Delete,
+                                                contentDescription = "Delete",
+                                                tint = Color(0xFFEF4444),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
                                 }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = "🟢 Meetup: ${route.startLocationName}",
-                                    color = Color(0xFF34D399),
-                                    fontSize = 11.sp
-                                )
-                                Text(
-                                    text = "🏁 Regroup: ${route.endLocationName}",
-                                    color = Color(0xFFF87171),
-                                    fontSize = 11.sp
-                                )
                             }
                         }
                     }
                 } else if (selectedTab == 1) {
+                    // Plan New Route form
+                    OutlinedTextField(
+                        value = newRouteName,
+                        onValueChange = { newRouteName = it },
+                        label = { Text("Route Name (e.g. Sunday Morning Twisties)") },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White
+                        ),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = startLocationName,
+                        onValueChange = { startLocationName = it },
+                        label = { Text("Meetup / Start Point Name") },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White
+                        ),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = destinationLocationName,
+                        onValueChange = { destinationLocationName = it },
+                        label = { Text("Regroup / Finish Point Name") },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White
+                        ),
+                        singleLine = true
+                    )
+                    Button(
+                        onClick = {
+                            if (newRouteName.isNotBlank() && startLocationName.isNotBlank()) {
+                                val created = RideRoute.createRoute(
+                                    name = newRouteName.trim(),
+                                    startName = startLocationName.trim(),
+                                    startLat = currentRoute?.startLat ?: 0.0,
+                                    startLng = currentRoute?.startLng ?: 0.0,
+                                    endName = destinationLocationName.trim(),
+                                    endLat = currentRoute?.endLat ?: 0.0,
+                                    endLng = currentRoute?.endLng ?: 0.0
+                                )
+                                onSaveNewRoute(created)
+                            }
+                        },
+                        enabled = newRouteName.isNotBlank() && startLocationName.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Save & Apply Route", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    // Live Device GPS Lock
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -678,13 +869,13 @@ fun SetRouteDialog(
                             modifier = Modifier.size(42.dp)
                         )
                         Text(
-                            text = "Set Starting Point to Phone GPS",
+                            text = "Physical Device GPS Anchor",
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp
                         )
                         Text(
-                            text = "Centers the map and formation directly on where your phone is located right now in Kuala Lumpur / Selangor.",
+                            text = "Centers the map and sets the convoy assembly point directly where your phone is located right now.",
                             color = Color(0xFF94A3B8),
                             fontSize = 12.sp,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -697,59 +888,8 @@ fun SetRouteDialog(
                         ) {
                             Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Lock Onto Current GPS Location", color = Color.White, fontWeight = FontWeight.Bold)
+                            Text("Center on Device GPS", color = Color.White, fontWeight = FontWeight.Bold)
                         }
-                    }
-                } else {
-                    // Custom Route
-                    OutlinedTextField(
-                        value = customName,
-                        onValueChange = { customName = it },
-                        label = { Text("Ride Name") },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White
-                        ),
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = customStart,
-                        onValueChange = { customStart = it },
-                        label = { Text("Start / Meetup Location") },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White
-                        ),
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = customEnd,
-                        onValueChange = { customEnd = it },
-                        label = { Text("Regroup / Finish Location") },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White
-                        ),
-                        singleLine = true
-                    )
-                    Button(
-                        onClick = {
-                            val custom = RideRoutePreset.createCustomRoute(
-                                name = customName,
-                                startName = customStart,
-                                startLat = 3.1082, // defaults around KL
-                                startLng = 101.6772,
-                                endName = customEnd,
-                                endLat = 3.5220,
-                                endLng = 101.9080
-                            )
-                            onRouteSelected(custom)
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Apply Custom Route", color = Color.White, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -769,27 +909,25 @@ fun SessionManagerDialog(
     initialTab: Int = 0,
     currentSessionName: String,
     currentSessionCode: String,
-    currentRiderName: String,
-    currentBikeModel: String,
-    currentRole: ConvoyRole,
+    currentRiderProfile: RiderProfile,
+    savedRoutes: List<RideRoute>,
+    rideHistory: List<RideHistoryRecord>,
     onDismiss: () -> Unit,
-    onSessionUpdated: (sessionName: String, sessionCode: String, riderName: String, bikeModel: String, role: ConvoyRole, route: RideRoutePreset?) -> Unit
+    onSessionUpdated: (sessionName: String, sessionCode: String, role: ConvoyRole, route: RideRoute?) -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(initialTab) }
 
     // Create Tab State
     var createName by remember { mutableStateOf(currentSessionName) }
-    var createCode by remember { mutableStateOf(RideSession.generateSessionCode("KL")) }
-    var createRider by remember { mutableStateOf(currentRiderName) }
-    var createBike by remember { mutableStateOf(currentBikeModel) }
-    var createRole by remember { mutableStateOf(ConvoyRole.LEAD) }
-    var selectedPreset by remember { mutableStateOf<RideRoutePreset?>(RideRoutePreset.MALAYSIAN_TWISTIES.first()) }
+    var createCode by remember { mutableStateOf(RideSession.generateSessionCode("MOTO")) }
+    var createRole by remember { mutableStateOf(currentRiderProfile.preferredRole) }
+    var selectedRoute by remember { mutableStateOf<RideRoute?>(savedRoutes.firstOrNull()) }
 
     // Join Tab State
     var joinCode by remember { mutableStateOf(currentSessionCode) }
-    var joinRider by remember { mutableStateOf(currentRiderName) }
-    var joinBike by remember { mutableStateOf(currentBikeModel) }
     var joinRole by remember { mutableStateOf(ConvoyRole.PACK) }
+
+    val dateFormat = remember { SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault()) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -810,12 +948,17 @@ fun SessionManagerDialog(
                     Tab(
                         selected = selectedTab == 0,
                         onClick = { selectedTab = 0 },
-                        text = { Text("CREATE RIDE", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                        text = { Text("CREATE", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                     )
                     Tab(
                         selected = selectedTab == 1,
                         onClick = { selectedTab = 1 },
-                        text = { Text("JOIN GROUP", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                        text = { Text("JOIN", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                    )
+                    Tab(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        text = { Text("HISTORY", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                     )
                 }
             }
@@ -827,37 +970,6 @@ fun SessionManagerDialog(
             ) {
                 if (selectedTab == 0) {
                     // Create New Session
-                    Text(
-                        text = "Quick Select Route Preset:",
-                        color = Color(0xFF94A3B8),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        RideRoutePreset.MALAYSIAN_TWISTIES.forEach { preset ->
-                            val isSel = selectedPreset?.id == preset.id
-                            Surface(
-                                color = if (isSel) Color(0xFF0284C7) else Color(0xFF334155),
-                                shape = RoundedCornerShape(6.dp),
-                                modifier = Modifier.clickable {
-                                    selectedPreset = preset
-                                    createName = preset.name
-                                }
-                            ) {
-                                Text(
-                                    text = preset.name,
-                                    fontSize = 10.sp,
-                                    color = Color.White,
-                                    fontWeight = if (isSel) FontWeight.Black else FontWeight.Normal,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-                    }
-
                     OutlinedTextField(
                         value = createName,
                         onValueChange = { createName = it },
@@ -881,27 +993,30 @@ fun SessionManagerDialog(
                             fontSize = 15.sp
                         )
                         Button(
-                            onClick = { createCode = RideSession.generateSessionCode("KL") },
+                            onClick = { createCode = RideSession.generateSessionCode("MOTO") },
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF334155)),
                             shape = RoundedCornerShape(6.dp)
                         ) {
                             Text("🎲 New Code", fontSize = 11.sp, color = Color.White)
                         }
                     }
-                    OutlinedTextField(
-                        value = createRider,
-                        onValueChange = { createRider = it },
-                        label = { Text("Your Name") },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White
-                        ),
-                        singleLine = true
+                    Text(
+                        text = "Host Rider: ${currentRiderProfile.name.ifBlank { "Unset" }} • ${currentRiderProfile.bikeModel.ifBlank { "Unset" }}",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 12.sp
                     )
+                    Text(
+                        text = "Claim Role: ${createRole.title}",
+                        color = Color(0xFFF59E0B),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp
+                    )
+                } else if (selectedTab == 1) {
+                    // Join Existing Session
                     OutlinedTextField(
-                        value = createBike,
-                        onValueChange = { createBike = it },
-                        label = { Text("Bike Model") },
+                        value = joinCode,
+                        onValueChange = { joinCode = it.uppercase() },
+                        label = { Text("Ride Code (e.g. MOTO-8924)") },
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = Color.White,
                             unfocusedTextColor = Color.White
@@ -909,44 +1024,10 @@ fun SessionManagerDialog(
                         singleLine = true
                     )
                     Text(
-                        text = "Claim Role: Road Lead (Host)",
-                        color = Color(0xFFF59E0B),
-                        fontWeight = FontWeight.Bold,
+                        text = "Joining as: ${currentRiderProfile.name.ifBlank { "Rider" }} • ${currentRiderProfile.bikeModel.ifBlank { "Motorcycle" }}",
+                        color = Color(0xFF94A3B8),
                         fontSize = 12.sp
                     )
-                } else {
-                    // Join Existing Session
-                    OutlinedTextField(
-                        value = joinCode,
-                        onValueChange = { joinCode = it.uppercase() },
-                        label = { Text("Ride Code (e.g. KL-8924)") },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White
-                        ),
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = joinRider,
-                        onValueChange = { joinRider = it },
-                        label = { Text("Your Name") },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White
-                        ),
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = joinBike,
-                        onValueChange = { joinBike = it },
-                        label = { Text("Bike Model") },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White
-                        ),
-                        singleLine = true
-                    )
-
                     // Role Selection Chips
                     Text(
                         text = "Select Your Role:",
@@ -974,26 +1055,75 @@ fun SessionManagerDialog(
                             }
                         }
                     }
+                } else {
+                    // History Tab
+                    if (rideHistory.isEmpty()) {
+                        Text(
+                            text = "No convoy rides logged yet.",
+                            color = Color(0xFF94A3B8),
+                            fontSize = 13.sp
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.heightIn(max = 240.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(rideHistory, key = { it.id }) { rec ->
+                                Surface(
+                                    color = Color(0xFF1E293B),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(8.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = rec.sessionName,
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp
+                                            )
+                                            Text(
+                                                text = rec.sessionCode,
+                                                color = Color(0xFF38BDF8),
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                        Text(
+                                            text = "Role: ${rec.roleClaimed} • ${dateFormat.format(Date(rec.joinedAtMs))}",
+                                            color = Color(0xFF94A3B8),
+                                            fontSize = 10.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         },
         confirmButton = {
-            Button(
-                onClick = {
-                    if (selectedTab == 0) {
-                        onSessionUpdated(createName, createCode, createRider, createBike, createRole, selectedPreset)
-                    } else {
-                        onSessionUpdated("Group $joinCode", joinCode, joinRider, joinBike, joinRole, null)
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7))
-            ) {
-                Text(if (selectedTab == 0) "Create & Start" else "Join Convoy", color = Color.White)
+            if (selectedTab != 2) {
+                Button(
+                    onClick = {
+                        if (selectedTab == 0) {
+                            onSessionUpdated(createName, createCode, createRole, selectedRoute)
+                        } else {
+                            onSessionUpdated("Group $joinCode", joinCode, joinRole, null)
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7))
+                ) {
+                    Text(if (selectedTab == 0) "Create & Start" else "Join Convoy", color = Color.White)
+                }
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = Color.Gray)
+                Text("Close", color = Color.Gray)
             }
         },
         containerColor = Color(0xFF1E293B)
@@ -1020,7 +1150,7 @@ fun TacticalHudBar(snapshot: ConvoySnapshot, isDemoMode: Boolean = false) {
                     modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
                 ) {
                     Text(
-                        text = "🚨 SOS BEACON: SWEEP (DENNIS) ASSISTANCE REQUIRED",
+                        text = "🚨 SOS BEACON: SWEEP ASSISTANCE REQUIRED",
                         color = Color(0xFFFECACA),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
@@ -1120,15 +1250,14 @@ fun TacticalRadarCanvas(
 
         val lead = snapshot.leadRider ?: return@Canvas
 
-        // Plot riders relative to Lead (Lead at top center)
+        // Plot riders relative to Lead
         snapshot.riders.forEach { rider ->
             val dist = SpatialCalculator.haversineDistanceMeters(lead.latitude, lead.longitude, rider.latitude, rider.longitude)
             val bearing = SpatialCalculator.calculateBearing(lead.latitude, lead.longitude, rider.latitude, rider.longitude)
 
-            // Convert to radar polar coordinates
-            val radarScale = size.height * 0.35f / 2500f // 2.5km radar scope
+            val radarScale = size.height * 0.35f / 2500f
             val r = (dist * radarScale).toFloat().coerceAtMost(size.height * 0.42f)
-            val rad = Math.toRadians(bearing - 90.0) // Adjust for canvas coordinates
+            val rad = Math.toRadians(bearing - 90.0)
 
             val px = (centerX + r * cos(rad)).toFloat()
             val py = (centerY + r * sin(rad)).toFloat()
@@ -1142,7 +1271,6 @@ fun TacticalRadarCanvas(
                 ConvoyRole.SWEEP -> Color(0xFFEF4444)
             }
 
-            // Draw rider blip
             if (rider.isEmergency) {
                 drawCircle(color = Color(0xFFEF4444).copy(alpha = 0.4f), radius = 16f, center = Offset(px, py))
             }
