@@ -1118,6 +1118,10 @@ fun SessionManagerDialog(
                 ) {
                     Text(if (selectedTab == 0) "Create & Start" else "Join Convoy", color = Color.White)
                 }
+            } else {
+                TextButton(onClick = onDismiss) {
+                    Text("Done", color = Color(0xFF38BDF8), fontWeight = FontWeight.Bold)
+                }
             }
         },
         dismissButton = {
