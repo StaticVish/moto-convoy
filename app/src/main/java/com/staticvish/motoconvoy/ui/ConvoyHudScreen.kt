@@ -261,6 +261,28 @@ fun ConvoyHudScreen(
                     )
                 }
 
+                // Interactive Route Planning Toggle in Header
+                Surface(
+                    color = if (isPlanningMode) Color(0xFF0284C7) else Color(0xFF1E293B),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.clickable {
+                        isPlanningMode = !isPlanningMode
+                        if (isPlanningMode) {
+                            displayMode = DisplayMode.MAP
+                            plannedPoints = emptyList()
+                            activePinType = PlanningPinType.START
+                        }
+                    }
+                ) {
+                    Text(
+                        text = if (isPlanningMode) "✕ EXIT" else "📍 PLAN",
+                        color = if (isPlanningMode) Color.White else Color(0xFF34D399),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                    )
+                }
+
                 Surface(
                     color = if (isDemoMode) Color(0xFFD97706) else Color(0xFF065F46),
                     shape = RoundedCornerShape(8.dp),
@@ -529,13 +551,30 @@ fun ConvoyHudScreen(
                         showSessionDialog = true
                     },
                     modifier = Modifier.weight(1.05f).height(42.dp),
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
                     shape = RoundedCornerShape(8.dp)
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Text("Create", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, color = Color.White)
+                    Icon(Icons.Default.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Text("Create", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, color = Color.White)
+                }
+
+                Button(
+                    onClick = {
+                        isPlanningMode = true
+                        displayMode = DisplayMode.MAP
+                        plannedPoints = emptyList()
+                        activePinType = PlanningPinType.START
+                    },
+                    modifier = Modifier.weight(1f).height(42.dp),
+                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F766E)),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Icon(Icons.Default.EditLocationAlt, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Text("Plan", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, color = Color.White)
                 }
 
                 Button(
@@ -544,13 +583,13 @@ fun ConvoyHudScreen(
                         showSessionDialog = true
                     },
                     modifier = Modifier.weight(0.95f).height(42.dp),
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B)),
                     shape = RoundedCornerShape(8.dp)
                 ) {
-                    Icon(Icons.Default.Login, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Text("Join", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, color = Color.White)
+                    Icon(Icons.Default.Login, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Text("Join", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, color = Color.White)
                 }
 
                 Button(
@@ -564,14 +603,14 @@ fun ConvoyHudScreen(
                         val shareChooser = Intent.createChooser(sendIntent, "Share Ride Invite")
                         context.startActivity(shareChooser)
                     },
-                    modifier = Modifier.weight(1f).height(42.dp),
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                    modifier = Modifier.weight(0.95f).height(42.dp),
+                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)),
                     shape = RoundedCornerShape(8.dp)
                 ) {
-                    Icon(Icons.Default.Share, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Text("Share", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, color = Color.White)
+                    Icon(Icons.Default.Share, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Text("Share", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, color = Color.White)
                 }
 
                 Button(
@@ -580,14 +619,14 @@ fun ConvoyHudScreen(
                         isSimulating = true
                         simulator.setDemoMode(true, selectedRoute)
                     },
-                    modifier = Modifier.weight(1f).height(42.dp),
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                    modifier = Modifier.weight(0.95f).height(42.dp),
+                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
                     shape = RoundedCornerShape(8.dp)
                 ) {
-                    Icon(Icons.Default.Science, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Text("Demo", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, color = Color.White)
+                    Icon(Icons.Default.Science, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Text("Demo", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, color = Color.White)
                 }
             }
         } else {
