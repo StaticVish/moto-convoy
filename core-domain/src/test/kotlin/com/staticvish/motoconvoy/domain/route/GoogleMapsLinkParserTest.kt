@@ -80,4 +80,23 @@ class GoogleMapsLinkParserTest {
         assertThat(result.startLat).isCloseTo(3.1390, within(0.0001))
         assertThat(result.finishLat).isCloseTo(3.4219, within(0.0001))
     }
+
+    @Test
+    fun `parseUrl with expanded multi-waypoint loop url extracts all 7 waypoints with custom place names`() {
+        val url = "https://www.google.com/maps/dir/Tria+Seputeh+Residences,+26,+Jalan+Telok,+Off,+Old+Klang+Rd,+Datok,+58000+Kuala+Lumpur/Andorra+Women+and+Children+Hospital/Haycafe/Batang+Kali/Genting+Highlands/R+%26+R+Genting+Sempah/Tria+Seputeh+Residences/@3.42,101.31,10z/data=!3m1!1e3!4m44!4m43!1m5!1m1!1s0x1!2m2!1d101.6772!2d3.1084!1m5!1m1!1s0x2!2m2!1d101.6788!2d2.9738!1m5!1m1!1s0x3!2m2!1d101.1376!2d3.5267!1m5!1m1!1s0x4!2m2!1d101.6552!2d3.4625!1m5!1m1!1s0x5!2m2!1d101.7932!2d3.4239!1m5!1m1!1s0x6!2m2!1d101.7914!2d3.3515!1m5!1m1!1s0x7!2m2!1d101.6772!2d3.1084"
+        val result = GoogleMapsLinkParser.parseUrl(url)
+
+        assertThat(result).isNotNull
+        assertThat(result!!.routeName).isEqualTo("Tria Seputeh Residences Loop")
+        assertThat(result.waypoints).hasSize(7)
+        assertThat(result.waypoints[0].name).isEqualTo("Tria Seputeh Residences")
+        assertThat(result.waypoints[1].name).isEqualTo("Andorra Women and Children Hospital")
+        assertThat(result.waypoints[2].name).isEqualTo("Haycafe")
+        assertThat(result.waypoints[3].name).isEqualTo("Batang Kali")
+        assertThat(result.waypoints[4].name).isEqualTo("Genting Highlands")
+        assertThat(result.waypoints[5].name).isEqualTo("R & R Genting Sempah")
+        assertThat(result.waypoints[6].name).isEqualTo("Tria Seputeh Residences")
+        assertThat(result.waypoints.first().isMeetup).isTrue
+        assertThat(result.waypoints.last().isRegroup).isTrue
+    }
 }

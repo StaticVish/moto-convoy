@@ -72,6 +72,13 @@ object GoogleMapsLinkParser {
         }
 
         // 1. Check data parameter coordinates (!1d<lng>!2d<lat>)
+        val pathNames = if (decodedUrl.contains("/dir/")) {
+            val pathAfterDir = decodedUrl.substringAfter("/dir/").substringBefore("/@").substringBefore("?")
+            pathAfterDir.split("/").map { seg ->
+                seg.replace("+", " ").substringBefore(",").trim()
+            }.filter { it.isNotBlank() }
+        } else emptyList()
+
         val dataMatcher = DATA_COORD_REGEX.matcher(decodedUrl)
         val dataPoints = mutableListOf<Pair<Double, Double>>()
         while (dataMatcher.find()) {
@@ -82,11 +89,21 @@ object GoogleMapsLinkParser {
             }
         }
         if (dataPoints.size >= 2) {
-            return buildRouteResult(
-                name = "Google Maps Route",
+            val startName = pathNames.firstOrNull() ?: "Google Maps Origin"
+            val finishName = pathNames.lastOrNull() ?: "Google Maps Destination"
+            val routeName = if (pathNames.isNotEmpty()) {
+                if (pathNames.first().equals(pathNames.last(), ignoreCase = true)) {
+                    "${pathNames.first()} Loop"
+                } else {
+                    "${pathNames.first()} to ${pathNames.last()}"
+                }
+            } else {
+                "Google Maps Route"
+            }
+            return buildRouteResultWithNames(
+                name = routeName,
                 points = dataPoints,
-                startLabel = "Google Maps Origin",
-                finishLabel = "Google Maps Destination"
+                names = pathNames
             )
         }
 
@@ -228,6 +245,37 @@ object GoogleMapsLinkParser {
             }
         }
         return null
+    }
+
+    private fun buildRouteResultWithNames(
+        name: String,
+        points: List<Pair<Double, Double>>,
+        names: List<String>
+    ): ParsedRouteResult {
+        val waypoints = points.mapIndexed { idx, (lat, lng) ->
+            val pointName = names.getOrNull(idx)?.ifBlank { null } ?: when (idx) {
+                0 -> "Start"
+                points.size - 1 -> "Finish"
+                else -> "Waypoint $idx"
+            }
+            when (idx) {
+                0 -> RouteWaypoint(pointName, lat, lng, isMeetup = true)
+                points.size - 1 -> RouteWaypoint(pointName, lat, lng, isRegroup = true)
+                else -> RouteWaypoint(pointName, lat, lng)
+            }
+        }
+        val startLabel = waypoints.first().name
+        val finishLabel = waypoints.last().name
+        return ParsedRouteResult(
+            routeName = name,
+            startName = startLabel,
+            startLat = points.first().first,
+            startLng = points.first().second,
+            finishName = finishLabel,
+            finishLat = points.last().first,
+            finishLng = points.last().second,
+            waypoints = waypoints
+        )
     }
 
     private fun buildRouteResult(
