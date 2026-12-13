@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.staticvish.motoconvoy.domain.model.ConvoyRole
+import com.staticvish.motoconvoy.domain.route.GoogleMapsLinkParser
 import com.staticvish.motoconvoy.domain.route.PlanningPinType
 import com.staticvish.motoconvoy.domain.route.RideRoute
 import com.staticvish.motoconvoy.domain.route.RouteWaypoint
@@ -43,7 +44,10 @@ import com.staticvish.motoconvoy.location.LocationHelper
 import com.staticvish.motoconvoy.simulation.ConvoySimulator
 import com.staticvish.motoconvoy.simulation.ConvoySnapshot
 import com.staticvish.motoconvoy.storage.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.*
 import kotlin.math.cos
@@ -744,6 +748,8 @@ fun ConvoyHudScreen(
         SetRouteDialog(
             currentRoute = selectedRoute,
             savedRoutes = savedRoutes,
+            currentLat = currentDeviceLat,
+            currentLng = currentDeviceLng,
             onDismiss = { showRouteDialog = false },
             onStartPlanOnMap = {
                 showRouteDialog = false
@@ -949,6 +955,8 @@ fun RiderProfileDialog(
 fun SetRouteDialog(
     currentRoute: RideRoute?,
     savedRoutes: List<RideRoute>,
+    currentLat: Double = 0.0,
+    currentLng: Double = 0.0,
     onDismiss: () -> Unit,
     onStartPlanOnMap: () -> Unit,
     onRouteSelected: (RideRoute) -> Unit,
@@ -962,6 +970,13 @@ fun SetRouteDialog(
     var newRouteName by remember { mutableStateOf("") }
     var startLocationName by remember { mutableStateOf("") }
     var destinationLocationName by remember { mutableStateOf("") }
+
+    // Google Maps Link Importer State
+    val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
+    val coroutineScope = rememberCoroutineScope()
+    var gmapsUrl by remember { mutableStateOf("") }
+    var isImporting by remember { mutableStateOf(false) }
+    var importError by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -982,17 +997,22 @@ fun SetRouteDialog(
                     Tab(
                         selected = selectedTab == 0,
                         onClick = { selectedTab = 0 },
-                        text = { Text("SAVED", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        text = { Text("SAVED", fontSize = 10.sp, fontWeight = FontWeight.Bold) }
                     )
                     Tab(
                         selected = selectedTab == 1,
                         onClick = { selectedTab = 1 },
-                        text = { Text("PLAN NEW", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        text = { Text("PLAN", fontSize = 10.sp, fontWeight = FontWeight.Bold) }
                     )
                     Tab(
                         selected = selectedTab == 2,
                         onClick = { selectedTab = 2 },
-                        text = { Text("LIVE GPS", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        text = { Text("GMAPS", fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                    )
+                    Tab(
+                        selected = selectedTab == 3,
+                        onClick = { selectedTab = 3 },
+                        text = { Text("GPS", fontSize = 10.sp, fontWeight = FontWeight.Bold) }
                     )
                 }
             }
@@ -1146,6 +1166,131 @@ fun SetRouteDialog(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("Save & Apply Route", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                } else if (selectedTab == 2) {
+                    // Google Maps Link Importer
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "🔗 Google Maps Link Importer",
+                            color = Color(0xFF38BDF8),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                        Text(
+                            text = "Paste any directions or location share link from Google Maps (supports maps.app.goo.gl, goo.gl, and google.com/maps/dir/ links).",
+                            color = Color(0xFF94A3B8),
+                            fontSize = 11.sp
+                        )
+
+                        OutlinedTextField(
+                            value = gmapsUrl,
+                            onValueChange = {
+                                gmapsUrl = it
+                                importError = null
+                            },
+                            label = { Text("Google Maps Link") },
+                            placeholder = { Text("https://maps.app.goo.gl/...", color = Color.Gray, fontSize = 11.sp) },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White
+                            ),
+                            trailingIcon = {
+                                TextButton(
+                                    onClick = {
+                                        val clip = clipboardManager.getText()?.text ?: ""
+                                        if (clip.isNotBlank()) {
+                                            gmapsUrl = clip
+                                            importError = null
+                                        }
+                                    }
+                                ) {
+                                    Text("PASTE", color = Color(0xFF38BDF8), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            maxLines = 2
+                        )
+
+                        if (importError != null) {
+                            Text(
+                                text = importError ?: "",
+                                color = Color(0xFFEF4444),
+                                fontSize = 11.sp
+                            )
+                        }
+
+                        Button(
+                            onClick = {
+                                if (gmapsUrl.isNotBlank()) {
+                                    isImporting = true
+                                    importError = null
+                                    coroutineScope.launch(Dispatchers.IO) {
+                                        val parsed = GoogleMapsLinkParser.parseUrlWithRedirect(gmapsUrl)
+                                        withContext(Dispatchers.Main) {
+                                            isImporting = false
+                                            if (parsed != null) {
+                                                val sLat = parsed.startLat ?: currentLat
+                                                val sLng = parsed.startLng ?: currentLng
+                                                val fLat = parsed.finishLat ?: sLat
+                                                val fLng = parsed.finishLng ?: sLng
+
+                                                val finalWaypoints = if (parsed.waypoints.size >= 2) {
+                                                    parsed.waypoints
+                                                } else if (parsed.finishLat != null) {
+                                                    listOf(
+                                                        RouteWaypoint(
+                                                            name = parsed.startName.ifBlank { "Live GPS Start" },
+                                                            latitude = sLat,
+                                                            longitude = sLng,
+                                                            isMeetup = true
+                                                        ),
+                                                        RouteWaypoint(
+                                                            name = parsed.finishName.ifBlank { "Destination" },
+                                                            latitude = fLat,
+                                                            longitude = fLng,
+                                                            isRegroup = true
+                                                        )
+                                                    )
+                                                } else {
+                                                    emptyList()
+                                                }
+
+                                                val route = RideRoute.createRoute(
+                                                    name = parsed.routeName.ifBlank { "Google Maps Ride" },
+                                                    startName = parsed.startName.ifBlank { "Start" },
+                                                    startLat = sLat,
+                                                    startLng = sLng,
+                                                    endName = parsed.finishName.ifBlank { "Destination" },
+                                                    endLat = fLat,
+                                                    endLng = fLng,
+                                                    waypoints = finalWaypoints
+                                                )
+                                                onSaveNewRoute(route)
+                                            } else {
+                                                importError = "Could not parse route coordinates from link. Ensure it is a valid Google Maps link."
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = gmapsUrl.isNotBlank() && !isImporting,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth().height(44.dp)
+                        ) {
+                            if (isImporting) {
+                                CircularProgressIndicator(color = Color.White, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Decoding Route...", color = Color.White, fontSize = 12.sp)
+                            } else {
+                                Icon(Icons.Default.Share, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Import & Apply Route", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                        }
                     }
                 } else {
                     // Live Device GPS Lock
