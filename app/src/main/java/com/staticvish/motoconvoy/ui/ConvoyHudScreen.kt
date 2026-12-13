@@ -282,20 +282,21 @@ fun ConvoyHudScreen(
             // Real Ride Mode Controls
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Button(
                     onClick = {
                         initialDialogTab = 0
                         showSessionDialog = true
                     },
-                    modifier = Modifier.weight(1.1f).height(46.dp),
+                    modifier = Modifier.weight(1.05f).height(42.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
                     shape = RoundedCornerShape(8.dp)
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("New Ride", fontSize = 12.sp, color = Color.White)
+                    Icon(Icons.Default.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text("Create", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, color = Color.White)
                 }
 
                 Button(
@@ -303,13 +304,14 @@ fun ConvoyHudScreen(
                         initialDialogTab = 1
                         showSessionDialog = true
                     },
-                    modifier = Modifier.weight(1f).height(46.dp),
+                    modifier = Modifier.weight(0.95f).height(42.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B)),
                     shape = RoundedCornerShape(8.dp)
                 ) {
-                    Icon(Icons.Default.Login, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Join", fontSize = 12.sp, color = Color.White)
+                    Icon(Icons.Default.Login, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text("Join", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, color = Color.White)
                 }
 
                 Button(
@@ -323,13 +325,14 @@ fun ConvoyHudScreen(
                         val shareChooser = Intent.createChooser(sendIntent, "Share Ride Invite")
                         context.startActivity(shareChooser)
                     },
-                    modifier = Modifier.weight(1.1f).height(46.dp),
+                    modifier = Modifier.weight(1f).height(42.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)),
                     shape = RoundedCornerShape(8.dp)
                 ) {
-                    Icon(Icons.Default.Share, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Share", fontSize = 12.sp, color = Color.White)
+                    Icon(Icons.Default.Share, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text("Share", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, color = Color.White)
                 }
 
                 Button(
@@ -338,50 +341,54 @@ fun ConvoyHudScreen(
                         isSimulating = true
                         simulator.setDemoMode(true, selectedRoute)
                     },
-                    modifier = Modifier.weight(1f).height(46.dp),
+                    modifier = Modifier.weight(1f).height(42.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
                     shape = RoundedCornerShape(8.dp)
                 ) {
-                    Icon(Icons.Default.Science, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Demo", fontSize = 12.sp, color = Color.White)
+                    Icon(Icons.Default.Science, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text("Demo", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, color = Color.White)
                 }
             }
         } else {
             // Demo Sandbox Controls
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Button(
                     onClick = { isSimulating = !isSimulating },
-                    modifier = Modifier.weight(1f).height(46.dp),
+                    modifier = Modifier.weight(1f).height(42.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B)),
                     shape = RoundedCornerShape(8.dp)
                 ) {
-                    Text(if (isSimulating) "Pause" else "Resume", fontSize = 12.sp, color = Color.White)
+                    Text(if (isSimulating) "Pause" else "Resume", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, color = Color.White)
                 }
 
                 Button(
                     onClick = { simulator.toggleStretchedPack() },
-                    modifier = Modifier.weight(1.2f).height(46.dp),
+                    modifier = Modifier.weight(1.05f).height(42.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (snapshot.spreadStatus == ConvoySpreadStatus.STRETCHED) Color(0xFFB45309) else Color(0xFF1E293B)
                     ),
                     shape = RoundedCornerShape(8.dp)
                 ) {
-                    Text("Stretch", fontSize = 12.sp, color = Color.White)
+                    Text("Stretch", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, color = Color.White)
                 }
 
                 Button(
                     onClick = { simulator.toggleEmergencySos() },
-                    modifier = Modifier.weight(1f).height(46.dp),
+                    modifier = Modifier.weight(0.95f).height(42.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (snapshot.isEmergencyActive) Color(0xFFDC2626) else Color(0xFF1E293B)
                     ),
                     shape = RoundedCornerShape(8.dp)
                 ) {
-                    Text("SOS", fontSize = 12.sp, color = Color.White)
+                    Text("SOS", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, color = Color.White)
                 }
 
                 Button(
@@ -390,13 +397,14 @@ fun ConvoyHudScreen(
                         isSimulating = false
                         simulator.setDemoMode(false, selectedRoute)
                     },
-                    modifier = Modifier.weight(1.1f).height(46.dp),
+                    modifier = Modifier.weight(1f).height(42.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF475569)),
                     shape = RoundedCornerShape(8.dp)
                 ) {
-                    Icon(Icons.Default.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Exit", fontSize = 12.sp, color = Color.White)
+                    Icon(Icons.Default.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text("Exit", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, color = Color.White)
                 }
             }
         }
